@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Saunter travel guide</title>
+<meta name="claude:search" content="A personal travel guide app that answers what you would enjoy doing right now. It asks what you like, then ranks real places by taste, weather, time of day, distance and cost, and explains each pick. It has a map, filters, a hotel and pool section, saved places and a taste profile. Photo-led, with a header that changes with the sky. Also known as a travel discovery app or things-to-do finder.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b8e0ee">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Young+Serif&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body data-sky="day">
+<nav id="nav" aria-label="Main">
+  <a href="#discover"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9ZM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/></svg>Discover</a>
+  <a href="#map"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2ZM9 4.500v13M15 6.500v13"/></svg>Map</a>
+  <a href="#stay"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6M3 15.500h18V19M21 15.500V13a3 3 0 0 0-3-3h-7v5.500M7 12.800a1.800 1.800 0 1 0 0-3.600 1.800 1.800 0 0 0 0 3.600Z"/></svg>Stay</a>
+  <a href="#saved"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S4 15 4 9.300C4 6.500 6 5 8 5c1.800 0 3.200 1 4 2.600C12.800 6 14.200 5 16 5c2 0 4 1.500 4 4.300C20 15 12 20 12 20Z"/></svg>Saved</a>
+  <a href="#profile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.500 20c.7-3.800 3.600-5.500 7.500-5.500s6.800 1.700 7.500 5.500"/></svg>Profile</a>
+</nav>
+<main id="main"><div class="wrap load"><h1>Finding what you’d enjoy</h1><p>Loading the area.</p></div></main>
+<section id="map-view" hidden aria-label="Discovery map"><div id="map"></div><div id="maptop"></div><div id="mapcards"></div></section>
+<dialog id="sheet" aria-label="Details"><div id="sheet-in"></div></dialog>
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
