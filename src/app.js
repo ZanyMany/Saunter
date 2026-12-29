@@ -51,6 +51,7 @@ export function context(at = now()) {
 export const judge = (p, c = context()) => evaluate(p, c);
 
 // ---- Drawing ----
+const VIEWS = ['discover', 'map', 'stay', 'saved', 'profile'];
 const trips = {};
 let paint = 0;
 export function draw() { cancelAnimationFrame(paint); paint = requestAnimationFrame(() => {
@@ -60,6 +61,8 @@ export function draw() { cancelAnimationFrame(paint); paint = requestAnimationFr
   document.querySelectorAll('#nav a').forEach(a => { const on = a.hash === '#' + A.view; on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   $('#map-view').hidden = A.view !== 'map'; main.hidden = A.view === 'map';
   if (A.view === 'map') V.showMap(); else { main.innerHTML = V[A.view](); after(main); }
+  // The marker under the bottom menu slides to the open tab, and a newly opened tab eases in.
+  $('#nav').style.setProperty('--at', VIEWS.indexOf(A.view)); if (A.was !== A.view) { if (A.was) { main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter'); } A.was = A.view; }
 }); }
 function sky() { if (!A.db) { document.body.dataset.sky = 'day'; return; } const o = origin(), p = phase(now(), o.lat, o.lon), w = wx(now().getTime())?.sky; document.body.dataset.sky = p === 'day' && (w === 'rain' || w === 'storm' || w === 'cloudy') ? 'grey' : p; }
 export function after(root) {
@@ -127,7 +130,7 @@ const position = (ms = 12000) => new Promise((ok, no) => navigator.geolocation ?
 function use(list) { A.places = list; A.byId = new Map(list.map(p => [p.id, p])); for (const id in S.kept) if (!A.byId.has(id) && !id.startsWith('pool:')) A.byId.set(id, S.kept[id]); }
 
 // ---- Taps ----
-const step = d => { A.step = Math.max(0, A.step + d); draw(); scrollTo(0, 0); };
+const step = d => { A.step = Math.max(0, A.step + d); A.dir = d; draw(); scrollTo(0, 0); };
 const find = id => A.byId.get(id) || S.kept[id];
 const acts = {
   open: d => openPlace(d.id), close: closeSheet, back: () => { const id = A.stack.pop(); id ? openPlace(id, false) : closeSheet(); },
@@ -154,20 +157,20 @@ const acts = {
   // onboarding
   start: () => step(1), prevstep: () => step(-1),
   example: () => { store.save(s => { s.profile = { ...store.blankProfile(), likes: ['beach', 'pool', 'sunset'], weights: { relax: 1, views: 1, swim: .7, pools: .7, photo: .35, hidden: .7, food: .35 }, words: 'Ocean views, quiet places and an afternoon by the water.', walkMins: 25, crowd: -1, stay: A.live ? null : A.places.find(p => /^Royal Hawaiian Hotel/.test(p.name))?.id || null }; s.onboarded = true; s.example = true; }); A.view = 'discover'; draw(); scrollTo(0, 0); },
-  like: (d, el) => { store.save(s => { Object.assign(s.profile, toggleLike(s.profile, d.v)); }); el.setAttribute('aria-pressed', S.profile.likes.includes(d.v)); const b = $('#next'); if (b) b.textContent = V.nextText(); else S.example && store.save(s => { s.example = false; }); if (!b) V.syncTastes(); },
+  like: (d, el) => { store.save(s => { Object.assign(s.profile, toggleLike(s.profile, d.v)); }); const on = S.profile.likes.includes(d.v); el.setAttribute('aria-pressed', on); const b = $('#next'); if (b) { b.textContent = V.nextText(); $('#tray').innerHTML = V.tray(on ? d.v : null); } else S.example && store.save(s => { s.example = false; }); if (!b) V.syncTastes(); },
   heard: () => { readWords(); step(1); },
   done: () => { const v = document.querySelector('input[name=stay]:checked')?.value; store.save(s => { if (v !== undefined) s.profile.stay = v || null; s.onboarded = true; s.example = false; }); A.view = 'discover'; draw(); scrollTo(0, 0); },
   locate: async (d, el) => { const t = el.innerHTML; el.disabled = true; el.textContent = 'Finding you…'; try { goTo(await position()); } catch (e) { el.disabled = false; el.innerHTML = t; toast(e.code === 1 ? 'Location is turned off for this site. Allow it in your browser settings, or search for your town.' : 'Couldn’t find you just now. Search for your town instead.'); } },
   pick: async d => { const r = A.found[+d.i]; if (!r) return; if (r.kind === 'country') return country(r.cc); goTo({ lat: r.lat, lon: r.lon, tz: r.tz, cc: r.cc, name: r.kind === 'hotel' ? r.detail.split(', ')[0] || r.name : r.name, ...(r.kind === 'hotel' ? { hotel: { id: r.id, name: r.name } } : {}) }); },
 };
-function apply(r) { store.save(s => { const w = s.profile.weights; for (const k in r.weights) w[k] = r.weights[k] === 0 ? 0 : Math.max(w[k] || 0, r.weights[k]); Object.assign(s.profile, r.practical); }); }
+function apply(r) { store.save(s => { const w = s.profile.weights; for (const k in r.weights) w[k] = r.weights[k] === 0 ? 0 : Math.max(w[k] || 0, r.weights[k]); const { car, ...rest } = r.practical; Object.assign(s.profile, rest); if (car != null) s.profile.by = car ? 'both' : 'walk'; }); }
 export function readWords() { const t = $('#words')?.value.trim() ?? S.profile.words; store.save(s => { s.profile.words = t; }); if (t) apply(readTaste(t)); }
 document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el) return; const f = acts[el.dataset.act]; if (f) { e.preventDefault(); f(el.dataset, el); } });
 document.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
   if (t.type === 'range') t.style.setProperty('--v', (t.value - t.min) / (t.max - t.min));
   if (d.taste) { const l = +t.value; store.save(s => { s.profile.weights[d.taste] = fromLevel(l); }); t.setAttribute('aria-valuetext', LEVELS[l]); const o = $('#o-' + d.taste); o.textContent = LEVELS[l]; o.className = l ? '' : 'off'; }
-  else if (d.prac) { const v = d.prac === 'car' ? t.value === 'true' : +t.value; store.save(s => { s.profile[d.prac] = v; }); const o = $(`#p-${d.prac}-o`); if (o) o.textContent = `${v} ${d.unit}`; }
+  else if (d.prac) { const v = d.prac === 'by' ? t.value : +t.value; if (t.type === 'radio') t.closest('.seg').querySelector('div').style.setProperty('--at', [...t.closest('.seg').querySelectorAll('input')].indexOf(t)); store.save(s => { s.profile[d.prac] = v; }); const o = $(`#p-${d.prac}-o`); if (o) o.textContent = `${v} ${d.unit}`; }
   else if (t.id === 'words') { store.save(s => { s.profile.words = t.value; }); const b = $('#next'); if (b) b.textContent = V.nextText(); }
   else if (t.id === 'whereq') lookFor(t.value); else if (t.id === 'country') country(t.value);
   else if (t.name === 'stay' && document.body.dataset.view !== 'onboard') { store.save(s => { s.profile.stay = t.value || null; }); A.seen.clear(); closeSheet(); draw(); }
@@ -188,7 +191,6 @@ async function lookFor(q) {
 }
 function country(cc) { A.cc = cc; const k = A.world.find(x => x.c === cc), s = $('#country'), i = $('#whereq'); if (s) s.value = cc; if (!k) { A.found = []; return i?.value.trim() ? lookFor(i.value) : show(); } if (i) { i.value = ''; i.placeholder = `Hotel or town in ${k.n}`; } A.found = live.townsIn(k); turn++; show({ head: `Main towns in ${k.n}` }); }
 document.addEventListener('keydown', e => { const s = e.target.closest?.('.strip'); if (s && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { s.scrollBy({ left: (e.key === 'ArrowLeft' ? -1 : 1) * 260, behavior: 'smooth' }); e.preventDefault(); } });
-const VIEWS = ['discover', 'map', 'stay', 'saved', 'profile'];
 addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VIEWS.includes(v) && v !== A.view) { A.view = v; if (sheet.open) closeSheet(); draw(); scrollTo(0, 0); } });
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => after(document), 200); });
 new MutationObserver(() => after(document)).observe(document.documentElement, { attributeFilter: ['data-theme'] });

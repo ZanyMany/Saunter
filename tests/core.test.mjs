@@ -53,3 +53,10 @@ test('tapping specific things brings back those things', () => {
 });
 test('a specific cuisine beats restaurants in general', () => { const c = ctx({ profile: tapped('italian'), now: at(19, 14) }), [a, b] = [db.places.find(p => p.kind === 'restaurant' && likesFor(p, ['italian']).length), db.places.find(p => p.kind === 'restaurant' && !likesFor(p, ['italian']).length)]; assert.ok(evaluate(a, c).f.taste > evaluate(b, c).f.taste + .15); });
 test('untapping undoes only that pick', () => { let p = tapped('pool', 'gardens'); p = { ...p, weights: { ...p.weights, shop: .6 } }; p = { ...p, ...toggleLike(p, 'pool') }; assert.equal(p.weights.pools, 0); assert.equal(p.weights.relax, .8); assert.equal(p.weights.shop, .6); });
+
+test('getting around: walking, both and driving', () => {
+  const run = by => recommend(db.places, ctx({ profile: { ...relaxer, by, walkMins: 25 }, now: at(13, 14) }), { count: 12 });
+  assert.ok(run('walk').slice(0, 5).every(e => e.travel.mode === 'walk' && e.travel.mins <= 25)); const both = run('both').map(e => e.travel.mode); assert.ok(both.includes('walk') && both.includes('drive'));
+  assert.ok(run('drive').every(e => e.travel.mode === 'drive' || e.travel.mins <= 6));
+});
+test('two filters of one kind mean either', () => { const n = f => recommend(db.places, ctx({ profile: relaxer }), { filters: f, count: 9999, varied: false }).length; assert.equal(n(['in', 'out']), n([])); assert.ok(n(['free', 'premium']) > n(['free'])); assert.ok(n(['in', 'food']) < n(['in'])); });

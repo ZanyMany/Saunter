@@ -81,10 +81,13 @@ function timeFit(p, m) {
   return f;
 }
 
+// How someone gets around: 'walk', 'both' or 'drive'. Older profiles only stored a car yes/no.
+export const byOf = u => u.by || (u.car === false ? 'walk' : 'both');
 function travelFit(p, trip, u) {
-  const mins = Math.min(trip.walk <= u.walkMins ? trip.walk : 1e9, u.car ? trip.drive : 1e9);
+  const by = byOf(u), far = by === 'drive' ? Math.min(6, u.walkMins) : u.walkMins;
+  const mins = Math.min(trip.walk <= far ? trip.walk : 1e9, by !== 'walk' ? trip.drive : 1e9);
   // Nobody drives four minutes to save an easy stroll.
-  const stroll = trip.walk <= u.walkMins && (trip.walk <= 14 || trip.walk <= trip.drive * 2.4);
+  const stroll = trip.walk <= far && (trip.walk <= 14 || trip.walk <= trip.drive * 2.4);
   const mode = stroll || mins === trip.walk ? 'walk' : 'drive';
   const reach = Math.max(u.travel, 5), best = stroll || mins === 1e9 ? trip.walk : mins;
   if (mins === 1e9) return { f: clamp(.35 - (trip.walk - u.walkMins) / 90, 0, .35), mode: 'walk', mins: trip.walk, far: trip.walk > u.walkMins * 1.6 };
@@ -111,7 +114,7 @@ export function evaluate(p, ctx) {
     rating: null, popular: p.notable ? .9 : .35,
   };
   const r = ratings[p.id] || p.rating; if (r?.value) f.rating = clamp((r.value - 3) / 1.8);
-  if (p.reserve === 'required' && !mine) f.open *= u.plan ? .8 : .45;
+  if (p.reserve === 'required' && !mine) f.open *= u.plan >= 1 ? .85 : u.plan > 0 ? .7 : .45;
 
   let sum = 0, tot = 0; const parts = [];
   for (const k in WEIGHTS) if (f[k] != null) { sum += f[k] * WEIGHTS[k]; tot += WEIGHTS[k]; parts.push({ k, v: f[k], w: WEIGHTS[k] }); }
@@ -139,7 +142,9 @@ export function likedPlaces(log, byId) {
 
 export function recommend(places, ctx, { count = 6, skip = new Set(), filters = [], cats = null, seed = 0, minimum = .3, varied = true } = {}) {
   const tests = filters.map(id => FILTERS.find(f => f.id === id)).filter(Boolean);
-  let all = places.filter(p => p.kind !== 'hotel' && !ctx.hidden?.has(p.id) && (!cats || cats.has(p.cat))).map(p => evaluate(p, ctx)).filter(e => tests.every(t => t.test(e.p, e, ctx.profile)));
+  // Two filters of the same sort mean either one: Indoor and Outdoor together shows both.
+  const groups = [...new Set(tests.map(t => t.group))].map(g => tests.filter(t => t.group === g));
+  let all = places.filter(p => p.kind !== 'hotel' && !ctx.hidden?.has(p.id) && (!cats || cats.has(p.cat))).map(p => evaluate(p, ctx)).filter(e => groups.every(g => g.some(t => t.test(e.p, e, ctx.profile))));
   all.sort((a, b) => b.score - a.score);
   if (!varied) return all.slice(0, count);
   const jitter = id => { if (!seed) return 0; let h = seed * 2654435761; for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) / 4294967296 - .5) * .07; };

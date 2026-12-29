@@ -4,6 +4,7 @@ import { A, context, judge, now, origin, wx, units } from '../app.js';
 import { S } from '../store.js';
 import { recommend, explain, headline, cautions, WEIGHTS, FACTOR_NAMES, learn } from '../core/engine.js';
 import { FILTERS, CATS, KINDS, INTEREST_IDS } from '../core/taxonomy.js';
+import { like } from '../core/likes.js';
 import { metres } from '../core/geo.js';
 import { clock } from '../core/hours.js';
 import { time, day, local } from '../core/clock.js';
@@ -100,11 +101,13 @@ const words = () => html`<textarea id="words" rows="4" maxlength="1500" aria-lab
 export function onboard() {
   const n = Math.min(A.step, 2), bar = html`<div class="steps"><button class="ib" data-act="prevstep" aria-label="Back">${ic('left')}</button><div role="progressbar" aria-valuemin="1" aria-valuemax="2" aria-valuenow="${n}" aria-label="Step ${n} of 2">${[1, 2].map(i => html`<i class="${i <= n ? 'on' : ''}"></i>`)}</div></div>`;
   if (n === 0) return html`<div class="hello"><img src="photos/waikikidusk.jpg" alt="Waikīkī Beach in the evening"><div class="in"><p class="brand">${config.appName}</p><h1>What would you actually enjoy doing right now?</h1><p>Not the most-reviewed thing nearby. The right thing for you, today, in this weather, with the time you have.</p><div class="acts"><button class="btn big" data-act="start">Tell us what you like</button><button class="btn quiet big" data-act="example">Try an example traveller</button></div>${A.live ? '' : html`<p class="small">This is a preview. It can’t see where you are, so it shows sample places in Honolulu.</p>`}</div></div>`;
-  const foot = (act, name) => html`<div class="foot"><div class="wrap"><button class="btn big" id="next" data-act="${act}">${name}</button></div></div>`;
-  if (n === 1) return html`<div class="wrap ob">${bar}<h1>Tap what sounds good</h1><p>Three or four is plenty. Skip anything you’d rather not do.</p>${F.likes(S.profile.likes)}<details class="own" ${S.profile.words ? 'open' : ''}><summary>Something else? Say it in your own words</summary>${words()}</details>${foot('heard', nextText())}</div>`;
-  return html`<div class="wrap ob">${bar}<h1>${A.live ? 'Where are you?' : 'Pick a sample hotel'}</h1><p>${A.live ? 'Everything we suggest will be close by. Pick your hotel to include its pool and what’s next door.' : 'This preview can’t see your location or search for hotels. These are in Honolulu, just to show how it works.'}</p>${F.quick(S.profile)}${A.live ? F.placePicker(A.world, A.cc) : html`${F.samplePicker(A.places.filter(p => p.kind === 'hotel'), S.profile.stay)}${foot('done', 'Show the sample')}`}</div>`;
+  const foot = (act, name) => html`<div class="foot"><div class="wrap">${act === 'heard' ? html`<div id="tray" aria-hidden="true">${tray()}</div>` : ''}<button class="btn big" id="next" data-act="${act}">${name}</button></div></div>`;
+  if (n === 1) return html`<div class="wrap ob ${A.dir < 0 ? 'back' : 'fwd'}">${bar}<h1>Tap what sounds good</h1><p>Three or four is plenty.</p>${F.likes(S.profile.likes)}<details class="own" ${S.profile.words ? 'open' : ''}><summary>Something else? Say it in your own words</summary>${words()}</details>${foot('heard', nextText())}</div>`;
+  return html`<div class="wrap ob ${A.dir < 0 ? 'back' : 'fwd'}">${bar}<h1>${A.live ? 'Where are you?' : 'Pick a sample hotel'}</h1><p>${A.live ? 'Everything we suggest will be close by. Pick your hotel to include its pool and what’s next door.' : 'This preview can’t see your location or search for hotels. These are in Honolulu, just to show how it works.'}</p>${F.quick(S.profile)}${A.live ? F.placePicker(A.world, A.cc) : html`${F.samplePicker(A.places.filter(p => p.kind === 'hotel'), S.profile.stay)}${foot('done', 'Show the sample')}`}</div>`;
 }
-export const nextText = () => { const k = S.profile.likes.length; return k ? `Next, with ${k} picked` : S.profile.words.trim() ? 'Next' : 'Skip and surprise me'; };
+// The picks so far, as small icons beside the button. The newest one pops in.
+export const tray = fresh => { const l = S.profile.likes, few = l.slice(-4); return html`${l.length > 4 ? html`<b>+${l.length - 4}</b>` : ''}${few.map(id => { const x = like(id); return x ? html`<span class="c-${x.hue} ${id === fresh ? 'pop' : ''}">${ic(x.icon)}</span>` : ''; })}`; };
+export const nextText = () => { const k = S.profile.likes.length; return k ? 'Next' : S.profile.words.trim() ? 'Next' : 'Skip and surprise me'; };
 
 // ---- Map ----
 const MODES = [['you', 'For you'], ['popular', 'Well known'], ['rated', 'Top rated'], ['near', 'Nearby'], ['saved', 'Saved']];

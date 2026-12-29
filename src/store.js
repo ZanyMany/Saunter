@@ -1,11 +1,11 @@
 // What the app remembers about one person. Kept on the device, and, when the page
 // runs in claude.ai, copied to their private storage so it follows them.
 const KEY = 'saunter.v1';
-export const blankProfile = () => ({ likes: [], weights: {}, words: '', walkMins: 20, car: true, travel: 30, budget: 2, plan: 0, crowd: 0, stay: null });
+export const blankProfile = () => ({ likes: [], weights: {}, words: '', walkMins: 20, by: 'both', travel: 30, budget: 2, plan: 0, crowd: 0, stay: null });
 const blank = () => ({ v: 1, at: 0, onboarded: false, profile: blankProfile(), log: {}, events: [], today: {}, never: [], kept: {}, units: null, free: 210, place: null });
 export let S = blank();
 let remote = null, timer = 0; const subs = new Set();
-const clean = d => ({ ...blank(), ...d, profile: { ...blankProfile(), ...d?.profile } });
+const clean = d => ({ ...blank(), ...d, profile: { ...blankProfile(), ...d?.profile, by: d?.profile?.by || (d?.profile?.car === false ? 'walk' : 'both') } });
 
 export function load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d?.v === 1) S = clean(d); } catch { /* private mode */ } return S; }
 export function save(change) { change?.(S); S.at = Date.now(); if (S.events.length > 400) S.events.splice(0, S.events.length - 400); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* full or blocked */ } clearTimeout(timer); timer = setTimeout(push, 1200); }
