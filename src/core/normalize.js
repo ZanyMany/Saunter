@@ -44,6 +44,9 @@ export function kindOf(t) {
 const title = s => s.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
 const cuisine = c => c ? c.split(/[;,]/).slice(0, 2).map(x => title(x.trim()).toLowerCase()).map(x => x.replace(/\b(japanese|hawaiian|italian|mexican|chinese|korean|thai|vietnamese|american|french|indian|greek|spanish|filipino|mediterranean|asian)\b/g, m => m[0].toUpperCase() + m.slice(1))).join(' and ') : '';
 
+// When the map gives no cuisine but the name says it ("Tacos Rigo"), use the name.
+const SAYS = [[/\b(tacos?|taquer[ií]a|mexican[ao]?|cantina)\b/i, 'Mexican'], [/\b(sushi|ramen|izakaya|teppanyaki)\b/i, 'Japanese'], [/\b(pizz\w*|trattoria|osteria|italian[oa]?|pasta)\b/i, 'Italian'], [/\b(shawarma|kebabs?|falafel)\b/i, 'Middle Eastern'], [/\b(chin[ao]|chinese|dim sum)\b/i, 'Chinese'], [/\b(mariscos?|marisquer[ií]a|seafood|pescad\w*|lobster|oysters?)\b/i, 'seafood'], [/\b(burgers?|hamburgues\w*)\b/i, 'burgers'], [/\b(steakhouse|steaks?|grill|parrilla|asador|bbq)\b/i, 'grill'], [/\bthai\b/i, 'Thai'], [/\b(curry|tandoori)\b/i, 'Indian']];
+const fromName = (n, kind) => kind === 'restaurant' ? SAYS.find(x => x[0].test(n))?.[1] : null;
 function describe(t, kind) {
   const street = t['addr:street'] ? ` on ${t['addr:street']}` : '', c = cuisine(t.cuisine);
   if (t.description && t.description.length < 220) return t.description;
@@ -80,7 +83,7 @@ export function normalize(elements, { notes = {} } = {}) {
       busy: Math.max(0, Math.min(1, k.busy + (notable ? .15 : -.12))), notable, brand: !!t['brand:wikidata'] || !!t.brand || CHAIN.test(t.name),
       hours: t.opening_hours || null, reserve: t.reservation || null, access: t.access || null,
       phone: t.phone || t['contact:phone'] || null, web: t.website || t['contact:website'] || null,
-      desc: describe(t, kind), cuisine: cuisine(t.cuisine) || null, wiki: t.wikidata || null,
+      desc: describe(t, kind), cuisine: cuisine(t.cuisine) || fromName(t.name, kind) || null, wiki: t.wikidata || null,
       t: { ...k.t }, facts: ['opening_hours', 'website', 'cuisine', 'outdoor_seating', 'wikidata', 'phone', 'fee'].filter(x => t[x]).length, photos: [], sources: [],
     };
     if (t.outdoor_seating === 'yes') { p.env = 'mix'; p.t.relax = Math.max(p.t.relax || 0, .4); }

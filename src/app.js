@@ -21,7 +21,7 @@ import * as V from './ui/views.js';
 const $ = s => document.querySelector(s), main = $('#main');
 export const A = {
   db: null, places: [], byId: new Map(), live: false, sample: true, world: [], cc: '', found: [],
-  view: 'discover', step: 0, draft: null, filters: new Set(), cats: new Set(), q: '', mode: 'you', mood: 'any', dish: null, deck: null, gr: {},
+  view: 'discover', step: 0, draft: null, filters: new Set(), cats: new Set(), q: '', mode: 'you', mood: 'any', list: null, deck: null, gr: {},
   seen: new Set(), seed: 0, preview: null, sky: null, area: null, atlas: null, sel: null, busy: {}, savedTab: 'saved', stack: [],
 };
 export const units = () => S.units || (/^en-(US|LR)|^my/.test(navigator.language) ? 'us' : 'metric');
@@ -39,11 +39,11 @@ export function origin() {
   return A.db.centre;
 }
 export function now() { if (A.preview == null) return new Date(); const d = new Date(), h = local(d, A.db.tz).h; return new Date(d.getTime() + (A.preview - h) * 36e5); }
-// What someone's in the mood for. `cats` narrows the deck; `w` leans the taste for now only.
+// What someone's in the mood for. Each opens a list to scroll. `cats` says what's in it; `w` leans the taste for now only.
 export const MOODS = {
-  any: { name: 'Anything', icon: 'sun' }, eat: { name: 'Eat', icon: 'food', w: { food: .8 }, cats: ['food'] }, coffee: { name: 'Coffee', icon: 'cafe', w: { food: .6, relax: .3 }, cats: ['cafe'] },
-  swim: { name: 'Swim', icon: 'beach', w: { swim: .7, pools: .7, relax: .3 }, cats: ['beach', 'pool'] }, see: { name: 'See sights', icon: 'culture', w: { views: .5, culture: .5, photo: .5, unique: .3 }, cats: ['culture', 'view'] },
-  active: { name: 'Get active', icon: 'hike', w: { adventure: .7, nature: .5 }, cats: ['nature', 'do'] }, shop: { name: 'Shop', icon: 'shop', w: { shop: .8 }, cats: ['shop'] }, out: { name: 'Go out', icon: 'glass', w: { night: .8 }, cats: ['fun'] },
+  eat: { name: 'Restaurants', title: 'Restaurants', icon: 'food', w: { food: .8 }, cats: ['food'] }, coffee: { name: 'Coffee', title: 'Cafés and treats', icon: 'cafe', w: { food: .6, relax: .3 }, cats: ['cafe'] },
+  swim: { name: 'Swim', title: 'Places to swim', icon: 'beach', w: { swim: .7, pools: .7, relax: .3 }, cats: ['beach', 'pool'] }, see: { name: 'See sights', title: 'Sights', icon: 'culture', w: { views: .5, culture: .5, photo: .5, unique: .3 }, cats: ['culture', 'view'] },
+  active: { name: 'Get active', title: 'Get active', icon: 'hike', w: { adventure: .7, nature: .5 }, cats: ['nature', 'do'] }, shop: { name: 'Shop', title: 'Shops and markets', icon: 'shop', w: { shop: .8 }, cats: ['shop'] }, out: { name: 'Go out', title: 'Going out', icon: 'glass', w: { night: .8 }, cats: ['fun'] },
 };
 export function context(at = now()) {
   const mood = MOODS[A.mood] || {}, L = learn(S.events, A.byId), profile = S.profile, weights = tasteWeights(profile, L.delta);
@@ -84,29 +84,55 @@ async function livePhotos(root) { // one at a time, to be polite to Wikimedia
 // ---- The yes/no deck ----
 const day = () => new Date().toDateString();
 export const yeses = () => Object.keys(S.yes).filter(k => S.yes[k] === day()).map(k => A.byId.get(k) || S.kept[k]).filter(Boolean);
-const deckKey = () => [A.db.id, A.db.name, A.places.length, A.mood, A.dish, [...A.filters], [...A.cats], S.free, A.preview, A.sky?.sky, S.profile.stay, S.profile.likes, S.profile.by, S.profile.budget, S.profile.crowd, Object.keys(A.gr).length].join('|');
+const deckKey = () => [A.db.id, A.db.name, A.places.length, [...A.filters], [...A.cats], S.free, A.preview, A.sky?.sky, S.profile.stay, S.profile.likes, S.profile.by, S.profile.budget, S.profile.crowd].join('|');
 export function deckContext() { const c = context(); if (A.mood === 'eat' || A.mood === 'coffee') { const r = {}; for (const k in A.gr) if (A.gr[k]?.rating) r[k] = { value: A.gr[k].rating, count: A.gr[k].count }; if (Object.keys(r).length) { c.ratings = r; c.boost = { rating: 26, taste: 30 }; } } return c; }
 function deal(keep = null) {
   const c = deckContext(), said = yeses(); for (const p of said) c.hidden.add(p.id);
   const noes = Object.keys(S.today).filter(k => S.today[k] === day()).map(k => A.byId.get(k)).filter(Boolean);
-  return buildDeck(A.places, c, { cats: A.cats.size ? A.cats : c.moodCats, dish: A.mood === 'eat' ? A.dish : null, filters: [...A.filters], noes, keep });
+  return buildDeck(A.places, c, { cats: A.cats.size ? A.cats : null, filters: [...A.filters], noes, keep });
 }
-export function deck() { const k = deckKey(); if (A.deck?.key !== k) { A.deck = { key: k, list: deal(), past: A.deck?.past || [] }; rate(); } return A.deck.list; }
+export const HAND = 10; // cards per round, so swiping never feels endless
+export function deck() { const k = deckKey(); if (A.deck?.key !== k) A.deck = { key: k, list: deal(), past: [], left: HAND }; return A.deck.list; }
 // With a Google key, look up real ratings for the likeliest few, then put the best first.
 async function rate() {
-  if (!A.live || !live.googleKey() || !(A.mood === 'eat' || A.mood === 'coffee')) return;
-  const want = A.deck.list.slice(0, 12).map(e => e.p).filter(p => !(p.id in A.gr)); if (!want.length || Object.keys(A.gr).length > 72) return;
-  const key = A.deck.key, got = await Promise.all(want.map(p => live.google(p).then(g => [p.id, g], () => [p.id, null]))); for (const [id, g] of got) A.gr[id] = g;
-  if (A.deck?.key === key && A.view === 'discover' && !sheet.open) { A.deck = null; draw(); }
+  const l = A.list; if (!l || !A.live || !live.googleKey() || !(A.mood === 'eat' || A.mood === 'coffee')) return;
+  const want = l.items.slice(0, 12).map(e => e.p).filter(p => !(p.id in A.gr)); if (!want.length || Object.keys(A.gr).length > 72) return;
+  const got = await Promise.all(want.map(p => live.google(p).then(g => [p.id, g], () => [p.id, null]))); for (const [id, g] of got) A.gr[id] = g;
+  // Re-sort only if they haven't started reading; otherwise the stars just appear in place.
+  if (A.list !== l || A.sel) return; const fresh = !l.touched && $('#sheet-in').scrollTop < 40; if (fresh) fillList(); showList(true); if (fresh && (l.rounds = (l.rounds || 0) + 1) < 3) rate();
 }
+// One place's answer for today: true, false, or null to take it back.
+function mark(p, yes) { store.save(s => {
+  const id = p.id, had = s.yes[id] === day(); delete s.yes[id]; delete s.today[id];
+  if (had && !yes) { const i = s.events.findLastIndex?.(x => x.id === id && x.type === 'yes') ?? -1; if (i >= 0) s.events.splice(i, 1); }
+  if (yes) { s.yes[id] = day(); s.kept[id] = store.slim(p); if (!had) s.events.push({ id, type: 'yes', at: Date.now() }); } else if (yes === false) s.today[id] = day();
+}); }
+
+// ---- The list that opens from "Restaurants", "Coffee" and the rest ----
+function fillList() {
+  const l = A.list, c = deckContext(); let r = buildDeck(A.places, c, { cats: c.moodCats, dish: l.dish, filters: [...l.on], count: 60 });
+  if (l.near) r = r.map(e => [e, e.travel.mins + (e.travel.mode === 'drive' ? 100 : 0)]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  l.items = r; l.no = new Set();
+}
+function showList(keep) { const l = A.list, t = keep ? ($('#sheet-in').scrollTop || l.top || 0) : 0, x = keep ? $('#sheet .dishes')?.scrollLeft || 0 : 0; A.sel = null; openSheet(V.listSheet(l), 'list'); $('#sheet-in').scrollTop = t; const d = $('#sheet .dishes'); if (d) d.scrollLeft = x; }
+function openList(k) { A.mood = k; A.list = { k, dish: null, near: false, on: new Set(), items: [], no: new Set(), touched: false }; fillList(); showList(); rate(); }
+function relist() { fillList(); showList(true); $('#sheet-in').scrollTop = 0; rate(); }
+function answerRow(id, yes) {
+  const l = A.list, e = l.items.find(x => x.p.id === id); if (!e) return; const was = S.yes[id] === day(); l.touched = true;
+  mark(e.p, yes && was ? null : yes); yes === false ? l.no.add(id) : l.no.delete(id);
+  const f = document.activeElement?.dataset?.act, r = $(`#sheet [data-row="${CSS.escape(id)}"]`); r.outerHTML = V.listRow(e, l); $('#picked').innerHTML = V.picked(l);
+  const n = $(`#sheet [data-row="${CSS.escape(id)}"]`); (n.querySelector(`[data-act="${f}"]`) || n.querySelector('[data-act=lback],[data-act=lyes]'))?.focus({ preventScroll: true });
+}
+// Leaving a place that was opened from the list goes back to the list, where they left off.
+const leave = () => { if (A.list && A.sel) { A.stack = []; $('#sheet-in').scrollTop = 0; showList(true); } else closeSheet(); };
 let flying = false;
 export function answer(id, yes, dx = 0) {
   if (flying || A.deck?.list[0]?.p.id !== id) return; const p = A.deck.list[0].p, card = $('#deck .card'); flying = true;
-  store.save(s => { if (yes) { s.yes[id] = day(); s.kept[id] = store.slim(p); s.events.push({ id, type: 'yes', at: Date.now() }); } else s.today[id] = day(); });
+  mark(p, yes); A.deck.left--;
   A.deck.past.push({ e: A.deck.list[0], yes }); const next = A.deck.list[1]; if (card) { card.style.transition = ''; card.classList.add(yes ? 'goyes' : 'gono'); if (dx) card.style.setProperty('--dx', dx + 'px'); }
   setTimeout(() => { flying = false; if (!A.deck) return; A.deck.list = next ? deal(next) : []; V.redeck(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 230);
 }
-function undo() { const l = A.deck?.past.pop(); if (!l) return; store.save(s => { delete s.yes[l.e.p.id]; delete s.today[l.e.p.id]; if (l.yes) { const i = s.events.findLastIndex?.(x => x.id === l.e.p.id && x.type === 'yes') ?? -1; if (i >= 0) s.events.splice(i, 1); } }); A.deck.list = [l.e, ...A.deck.list.filter(e => e.p.id !== l.e.p.id)]; V.redeck(l.yes ? 'fromyes' : 'fromno'); }
+function undo() { const l = A.deck?.past.pop(); if (!l) return; mark(l.e.p, null); A.deck.left++; A.deck.list = [l.e, ...A.deck.list.filter(e => e.p.id !== l.e.p.id)]; V.redeck(l.yes ? 'fromyes' : 'fromno'); }
 // Swiping. Vertical movement still scrolls the page.
 let drag = null;
 document.addEventListener('pointerdown', e => { const c = e.target.closest?.('#deck .card:first-child'); if (!c || flying || (e.pointerType === 'mouse' && e.button)) return; drag = { c, x: e.clientX, t: e.timeStamp, dx: 0, id: e.pointerId }; });
@@ -119,9 +145,9 @@ document.addEventListener('click', e => { if (Date.now() - swiped < 350 && e.tar
 const sheet = $('#sheet');
 export function openSheet(content, kind = '') { $('#sheet-in').innerHTML = content; sheet.className = kind && 'is-' + kind; if (!sheet.open) sheet.showModal(); $('#sheet-in').scrollTop = 0; after($('#sheet-in')); }
 export function closeSheet() { A.stack = []; A.sel = null; if (sheet.open) sheet.close(); }
-sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); }); sheet.addEventListener('close', () => { A.stack = []; if (S.onboarded) draw(); });
+sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); }); sheet.addEventListener('close', () => { A.stack = []; if (A.list) { if (A.list.touched && A.deck) A.deck.list = deal(); A.list = null; A.mood = 'any'; } if (S.onboarded) draw(); });
 export function openPlace(id, push = true) {
-  const p = A.byId.get(id) || S.kept[id]; if (!p) return; if (push && A.sel && sheet.open) A.stack.push(A.sel); A.sel = id;
+  const p = A.byId.get(id) || S.kept[id]; if (!p) return; if (push && A.sel && sheet.open) A.stack.push(A.sel); if (A.list && !A.sel) A.list.top = $('#sheet-in').scrollTop; A.sel = id;
   openSheet(V.place(p), 'place'); enrich(p);
 }
 const redrawPlace = p => { if (A.sel === p.id && sheet.open) { const t = $('#sheet-in').scrollTop; $('#sheet-in').innerHTML = V.place(p); after($('#sheet-in')); $('#sheet-in').scrollTop = t; } };
@@ -173,16 +199,17 @@ function use(list) { A.places = list; A.byId = new Map(list.map(p => [p.id, p]))
 const step = d => { A.step = Math.max(0, A.step + d); A.dir = d; draw(); scrollTo(0, 0); };
 const find = id => A.byId.get(id) || S.kept[id];
 const acts = {
-  open: d => openPlace(d.id), close: closeSheet, back: () => { const id = A.stack.pop(); id ? openPlace(id, false) : closeSheet(); },
+  open: d => openPlace(d.id), close: leave, back: () => { const id = A.stack.pop(); id ? openPlace(id, false) : leave(); },
   save: (d, el) => { const p = find(d.id), on = store.toggleSave(p); document.querySelectorAll(`[data-act=save][data-id="${CSS.escape(d.id)}"]`).forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); const t = b.querySelector('span'); if (t) t.textContent = on ? 'Saved' : 'Save'; }); toast(on ? 'Saved' : 'Removed from saved'); if (A.view === 'saved' && !sheet.open) draw(); },
-  nottoday: d => { store.save(s => { s.today[d.id] = new Date().toDateString(); }); toast('Hidden until tomorrow'); if (sheet.open) closeSheet(); draw(); },
-  never: d => { const p = find(d.id); store.save(s => { s.never.push(d.id); }); store.event('notme', p); toast('Got it. You’ll see fewer places like this.'); closeSheet(); draw(); },
+  nottoday: d => { store.save(s => { s.today[d.id] = new Date().toDateString(); }); toast('Hidden until tomorrow'); if (A.list) { A.list.no.add(d.id); A.list.touched = true; } if (sheet.open) leave(); if (!sheet.open) draw(); },
+  never: d => { const p = find(d.id); store.save(s => { s.never.push(d.id); }); store.event('notme', p); toast('Got it. You’ll see fewer places like this.'); if (A.list) { A.list.items = A.list.items.filter(e => e.p.id !== d.id); A.list.touched = true; } leave(); if (!sheet.open) draw(); },
   been: d => { const p = find(d.id), on = S.log[d.id]?.been; on ? store.notBeen(p) : store.been(p); redrawPlace(p); if (!sheet.open) draw(); },
   rate: d => { const p = find(d.id); store.been(p, +d.n); toast(+d.n >= 4 ? 'More like this from now on' : +d.n <= 2 ? 'Fewer like this from now on' : 'Rating saved'); redrawPlace(p); if (!sheet.open) draw(); },
-  yes: d => answer(d.id, true), no: d => answer(d.id, false), undo, unyes: d => { store.save(s => { delete s.yes[d.id]; }); A.deck = null; draw(); },
-  mood: d => { A.mood = d.v; A.dish = null; A.cats.clear(); if (d.v !== 'any') A.filters.clear(); draw(); }, dish: d => { A.dish = d.v || null; draw(); },
+  yes: d => answer(d.id, true), no: d => answer(d.id, false), undo, unyes: d => { mark(find(d.id), null); A.deck = null; draw(); }, more: () => { A.deck.left = HAND; A.deck.past = []; V.redeck(); },
+  mood: d => openList(d.v), dish: d => { A.list.dish = d.v || null; relist(); }, lnear: () => { A.list.near = !A.list.near; relist(); }, lon: d => { const o = A.list.on; o.has(d.v) ? o.delete(d.v) : o.add(d.v); relist(); },
+  lyes: d => answerRow(d.id, true), lno: d => answerRow(d.id, false), lback: d => answerRow(d.id, null), picks: () => { closeSheet(); requestAnimationFrame(() => requestAnimationFrame(() => $('#yeses')?.scrollIntoView({ behavior: 'smooth', block: 'center' }))); },
   choose: () => { const c = context(), b = yeses().map(p => evaluate(p, c)).sort((a, b) => b.score - a.score)[0]; if (b) { toast('Go with this one'); openPlace(b.p.id); } },
-  gkey: () => { const v = $('#gkey').value.trim(); if (/^•+$/.test(v)) return; live.setGoogleKey(v); A.gr = {}; A.deck = null; toast(v ? 'Ratings are on. Tap Eat to try them.' : 'Ratings are off'); draw(); },
+  gkey: () => { const v = $('#gkey').value.trim(); if (/^•+$/.test(v)) return; live.setGoogleKey(v); A.gr = {}; A.deck = null; toast(v ? 'Ratings are on. Tap Restaurants to try them.' : 'Ratings are off'); draw(); },
   moment: () => openSheet(V.momentSheet(), 'short'), filters: () => openSheet(V.filterSheet(), 'short'), area: () => openSheet(V.areaSheet(), 'short'), source: () => openSheet(V.sourceSheet(), 'short'), stay: () => openSheet(V.staySheet(), 'short'),
   sky: d => { A.sky = d.v === 'real' ? null : { sky: d.v, temp: { rain: 23, storm: 23, cloudy: 25 }[d.v] }; openSheet(V.momentSheet(), 'short'); sky(); },
   nowtime: () => { A.preview = null; openSheet(V.momentSheet(), 'short'); sky(); },

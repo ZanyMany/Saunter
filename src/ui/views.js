@@ -1,6 +1,6 @@
 // The screens. Each returns markup; app.js handles the taps.
 import { html, nm, raw, ic, esc, link, safeUrl } from './bits.js';
-import { A, MOODS, context, deckContext, deck, yeses, judge, now, origin, wx, units, after } from '../app.js';
+import { A, MOODS, context, deckContext, deck, HAND, yeses, judge, now, origin, wx, units, after } from '../app.js';
 import { googleKey } from '../providers/live.js';
 import { S } from '../store.js';
 import { recommend, explain, headline, cautions, WEIGHTS, FACTOR_NAMES, learn } from '../core/engine.js';
@@ -11,7 +11,7 @@ import { clock } from '../core/hours.js';
 import { time, day, local } from '../core/clock.js';
 import { sunTimes } from '../core/sun.js';
 import { config } from '../config.js';
-import { card, row, mini, facts, pic, heart, access, badge, temp, dist, tripText, costText, openText } from './cards.js';
+import { card, listItem, row, mini, facts, pic, heart, access, badge, temp, dist, tripText, costText, openText } from './cards.js';
 import * as F from './profileform.js';
 import { Atlas } from '../map.js';
 
@@ -29,26 +29,38 @@ const FREE = [[60, 'an hour'], [210, 'a few hours'], [330, 'half a day'], [0, 'a
 const pick = (id, v, o, label) => html`<select id="${id}" aria-label="${label}">${o.map(([k, n]) => html`<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${n}</option>`)}</select>`;
 const filterChips = () => { const n = A.filters.size + A.cats.size; return html`<button class="chip ${n ? 'on' : ''}" data-act="filters">${ic('tune')}Filters${n ? ` (${n})` : ''}</button>${[...A.filters].map(id => { const f = FILTERS.find(x => x.id === id); return html`<button class="chip on" data-act="clearone" data-v="${id}">${f.name}</button>`; })}`; };
 // When someone's hungry, the first question is what kind of food. Their own picks come first.
-const dishes = () => { const l = LIKES.filter(x => x.group === 'Food' && !['coffee', 'sweet'].includes(x.id) && A.places.some(p => p.cat === 'food' && x.is(p) && metres(p, origin()) < 5000)).sort((a, b) => S.profile.likes.includes(b.id) - S.profile.likes.includes(a.id)); return l.length ? html`<button class="chip ${A.dish ? '' : 'on'}" data-act="dish" data-v="" aria-pressed="${!A.dish}">Any food</button>${l.map(x => html`<button class="chip ${A.dish === x.id ? 'on' : ''}" data-act="dish" data-v="${x.id}" aria-pressed="${A.dish === x.id}">${ic(x.icon)}${x.name}</button>`)}` : ''; };
+const dishes = on => { const l = LIKES.filter(x => x.group === 'Food' && !['coffee', 'sweet'].includes(x.id) && A.places.some(p => p.cat === 'food' && x.is(p) && metres(p, origin()) < 5000)).sort((a, b) => S.profile.likes.includes(b.id) - S.profile.likes.includes(a.id)); return l.length ? html`<div class="chips scroll dishes"><button class="chip ${on ? '' : 'on'}" data-act="dish" data-v="" aria-pressed="${!on}">Any food</button>${l.map(x => html`<button class="chip ${on === x.id ? 'on' : ''}" data-act="dish" data-v="${x.id}" aria-pressed="${on === x.id}">${ic(x.icon)}${x.name}</button>`)}</div>` : ''; };
 
 export function discover() {
   const c = context(), m = c.moment, w = m.weather, o = origin();
   const src = w?.source === 'example' ? 'Example weather' : w?.source === 'preview' ? 'Preview' : '';
   return html`<header class="sky"><div class="wrap"><div class="top"><button class="place" data-act="area">${ic('pin')}<span>${A.db.name === 'you' ? 'Near you' : A.db.name}</span></button><button class="now" data-act="moment"><b>${day(m.now, m.tz)}, ${time(m.now, m.tz)}</b><span>${w ? `${SKY[w.sky]}, ${temp(w.temp)}` : 'Weather unavailable'}${src ? html`<em>${src}</em>` : ''}</span></button></div>
     <h1>I have <span class="nb">${pick('free', S.free, FREE, 'How long you have')}.</span> What sounds good?</h1>
-    <div class="moods" role="group" aria-label="What you feel like">${Object.entries(MOODS).map(([k, x]) => html`<button data-act="mood" data-v="${k}" aria-pressed="${A.mood === k}"><span>${ic(x.icon)}</span>${x.name}</button>`)}</div></div></header>
+    <div class="moods" role="group" aria-label="What you feel like">${Object.entries(MOODS).map(([k, x]) => html`<button data-act="mood" data-v="${k}" aria-haspopup="dialog"><span>${ic(x.icon)}</span>${x.name}</button>`)}</div></div></header>
   ${A.live ? '' : html`<p class="sample"><span>Sample places in Honolulu. This preview can’t see where you are.</span></p>`}
-  <div class="wrap decide"><div class="chips scroll">${A.mood === 'eat' ? dishes() : ''}${filterChips()}</div><div class="deckrow"><section id="deck" aria-label="Suggestions, one at a time">${deckBox()}</section><section id="yeses">${yesBox()}</section></div></div>
+  <div class="wrap decide"><div class="dhead"><h2>Quick picks</h2><div class="chips scroll">${filterChips()}</div></div><div class="deckrow"><section id="deck" aria-label="Suggestions, one at a time">${deckBox()}</section><section id="yeses">${yesBox()}</section></div></div>
   ${sunset(c)}${hotelBand(c)}
   <footer class="wrap note"><p>Starting from ${o.gps ? 'your location' : o.name}. Travel times are ${A.live ? 'estimates until you open a place' : 'estimates'}. <button class="tl" data-act="source">Where this comes from</button></p></footer>`;
 }
 function deckBox(from = '') {
   const l = deck(), c = deckContext(), used = new Set(), past = A.deck.past.length; onscreen = l.slice(0, 2).map(e => e.p.id);
-  if (!l.length) return html`<div class="done"><h2>${yeses().length ? 'That’s everything that fits' : 'Nothing left that fits right now'}</h2><p>${yeses().length ? 'Your yeses are ready below.' : 'Try another mood, loosen a filter or give yourself longer.'}</p><div class="acts">${A.mood !== 'any' || A.dish ? html`<button class="btn" data-act="mood" data-v="any">Show me anything</button>` : ''}${A.filters.size + A.cats.size ? html`<button class="btn quiet" data-act="clear">Clear filters</button>` : ''}${past ? html`<button class="btn quiet" data-act="undo">Undo the last one</button>` : ''}</div></div>`;
+  if (l.length && A.deck.left <= 0) return html`<div class="done"><h2>That’s ${HAND}</h2><p>${yeses().length ? 'Your yeses are ready below. Or keep going.' : 'Nothing yet? Try another round, or open a list above.'}</p><div class="acts"><button class="btn" data-act="more">Show ${Math.min(HAND, l.length)} more</button><button class="btn quiet" data-act="undo">Undo the last one</button></div></div>`;
+  if (!l.length) return html`<div class="done"><h2>${yeses().length ? 'That’s everything that fits' : 'Nothing left that fits right now'}</h2><p>${yeses().length ? 'Your yeses are ready below.' : 'Open a list above, loosen a filter or give yourself longer.'}</p><div class="acts">${A.filters.size + A.cats.size ? html`<button class="btn quiet" data-act="clear">Clear filters</button>` : ''}${past ? html`<button class="btn quiet" data-act="undo">Undo the last one</button>` : ''}</div></div>`;
   return html`<div class="stack ${from}">${l.slice(0, 2).map(e => card(e, c, used))}</div>
   <div class="ask"><button class="no" data-act="no" data-id="${l[0].p.id}" aria-label="No to ${l[0].p.name}">${ic('x')}No</button><button class="ib undo" data-act="undo" ${past ? '' : 'disabled'} aria-label="Undo the last one">${ic('back')}</button><button class="yes" data-act="yes" data-id="${l[0].p.id}" aria-label="Yes to ${l[0].p.name}">${ic('check')}Yes</button></div>
-  <p class="left">${past ? `${l.length} more to look at` : 'Swipe right for yes, left for no, or tap the card for details'}</p>`;
+  <p class="left">${past ? `${HAND - A.deck.left + 1} of ${Math.min(HAND, HAND - A.deck.left + l.length)}` : 'Swipe right for yes, left for no, or tap the card for details'}</p>`;
 }
+// A pop-up list to scroll: every option with its highlights and a yes and no beside it.
+export function listSheet(l) {
+  const m = MOODS[l.k], tog = (id, name) => html`<button class="chip ${l.on.has(id) ? 'on' : ''}" data-act="lon" data-v="${id}" aria-pressed="${l.on.has(id)}">${name}</button>`;
+  return html`${head(m.title)}<div class="ltools">${l.k === 'eat' ? dishes(l.dish) : ''}<div class="chips scroll"><button class="chip ${l.near ? 'on' : ''}" data-act="lnear" aria-pressed="${l.near}">Closest first</button>${tog('walk', 'Walking distance')}${tog('now', 'Open now')}${tog('low', 'Low cost')}</div></div>
+  <div class="lrows">${l.items.length ? l.items.map(e => listRow(e, l)) : html`<div class="empty"><h2>Nothing fits that</h2><p>${l.on.has('now') ? 'Many places here don’t list their opening hours. Turn off Open now to see them.' : l.on.size || l.dish ? 'Turn off one of the options above.' : 'Nothing like this is mapped close enough, or it’s closed right now.'}</p></div>`}</div><div id="picked" aria-live="polite">${picked(l)}</div>`;
+}
+export function listRow(e, l) {
+  const { p } = e; if (l.no.has(p.id)) return html`<article class="li gone" data-row="${p.id}"><span>${p.name}</span><button data-act="lback" data-id="${p.id}" aria-label="Bring back ${p.name}">Undo</button></article>`;
+  return listItem(e, deckContext(), yeses().some(q => q.id === p.id));
+}
+export const picked = () => { const n = yeses().length; return n ? html`<button class="btn wide" data-act="picks">See your ${n === 1 ? 'yes' : `${n} yeses`}</button>` : ''; };
 // Everything they've said yes to today, with the last step made easy.
 function yesBox() {
   const y = yeses(), c = context(); if (!y.length) return '';
@@ -160,7 +172,7 @@ export function place(p) {
   const sim = A.places.filter(q => q.id !== p.id && q.cat === p.cat && q.kind !== 'hotel' && !(q.access === 'guests' && q.hotel !== S.profile.stay) && metres(p, q) < 4500).map(q => judge(q, c)).sort((x, y) => y.score - metres(p, y.p) / 9000 - (x.score - metres(p, x.p) / 9000)).slice(0, 5);
   const tot = e.parts.reduce((s, x) => s + x.w, 0), miss = Object.keys(WEIGHTS).filter(x => e.f[x] == null && x !== 'crowd' && x !== 'history'), osm = p.id.startsWith('pool:') ? null : `https://www.openstreetmap.org/${{ n: 'node', w: 'way', r: 'relation' }[p.id[0]]}/${p.id.slice(1)}`;
   const line = (i, t, v) => html`<div>${ic(i)}<dt>${t}</dt><dd>${v}</dd></div>`;
-  return html`<div class="bar"><button class="ib" data-act="${A.stack.length ? 'back' : 'close'}" aria-label="${A.stack.length ? 'Back' : 'Close'}">${ic(A.stack.length ? 'left' : 'x')}</button>${heart(p)}</div>
+  return html`<div class="bar"><button class="ib" data-act="${A.stack.length || A.list ? 'back' : 'close'}" aria-label="${A.stack.length || A.list ? 'Back' : 'Close'}">${ic(A.stack.length || A.list ? 'left' : 'x')}</button>${heart(p)}</div>
   ${pics.length ? html`<div class="strip-box gal"><div class="strip" tabindex="0" aria-label="Photos">${pics.map(x => html`<figure><img src="${x.url}" alt="${x.cap}"><figcaption>${x.near ? 'Taken nearby. ' : x.cap + '. '}Photo: ${link(x.page, x.who)}, ${x.lic}</figcaption></figure>`)}</div>${pics.length > 1 ? html`<button class="ib go" data-act="prev" aria-label="Previous photo">${ic('left')}</button><button class="ib go r" data-act="next" aria-label="Next photo">${ic('right')}</button>` : ''}</div>` : html`<div class="gal1">${pic(p, 'wide')}<p class="small">No openly licensed photo of this place yet, so here’s where it sits.</p></div>`}
   <div class="pbody"><h1 id="place-title">${nm(p.name)}</h1><p class="kind">${KINDS[p.kind].label}${p.cuisine && p.cat === 'food' ? `, ${p.cuisine}` : ''}</p>${p.desc === KINDS[p.kind].label + '.' ? '' : html`<p class="desc">${p.desc}</p>`}
   <div class="acts"><a class="btn" href="${dir}" target="_blank" rel="noopener">Directions</a><button class="btn quiet" data-act="save" data-id="${p.id}"><span>${l.saved ? 'Saved' : 'Save'}</span></button><button class="btn quiet ${l.been ? 'on' : ''}" data-act="been" data-id="${p.id}">${l.been ? 'You’ve been' : 'I’ve been'}</button><button class="btn quiet" data-act="onmap" data-id="${p.id}">On the map</button></div>

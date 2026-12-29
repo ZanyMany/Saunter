@@ -35,14 +35,23 @@ export function facts(e) {
   const o = openText(e.open);
   return html`<ul class="facts"><li>${ic(e.travel.mode === 'walk' ? 'walk' : 'car')}${tripText(e.travel)}</li>${o ? html`<li class="${e.open.state === 'closed' ? 'shut' : ''}">${ic('clock')}${o}</li>` : ''}<li>${ic('ticket')}${costText(e.p)}</li></ul>`;
 }
+const stars = g => g?.rating ? html`<b class="gr">${ic('star')}${g.rating} <span>(${(g.count || 0).toLocaleString()}) Google Maps</span></b>` : '';
+const money = g => ({ PRICE_LEVEL_INEXPENSIVE: '$', PRICE_LEVEL_MODERATE: '$$', PRICE_LEVEL_EXPENSIVE: '$$$', PRICE_LEVEL_VERY_EXPENSIVE: '$$$$' })[g?.price];
+const what = p => p.cuisine && (p.cat === 'food' || p.cat === 'cafe') ? p.cuisine[0].toUpperCase() + p.cuisine.slice(1) : KINDS[p.kind].label;
+// One line of the scrolling list. A picture only when there's a real photo of the place.
+export function listItem(e, ctx, yes) {
+  const p = e.p, g = A.gr[p.id], o = openText(e.open), hl = highlights(e, ctx).slice(0, 4), shot = g?.photo ? html`<img src="${g.photo.url}" alt="" loading="lazy"><span class="by">Photo: ${g.photo.who}, Google Maps</span>` : A.db.photos?.[p.photos?.[0]] ? html`<img src="photos/${p.photos[0]}.jpg" alt="" loading="lazy"><span class="by">Photo: ${A.db.photos[p.photos[0]].who}, ${A.db.photos[p.photos[0]].lic}</span>` : '';
+  return html`<article class="li ${yes ? 'yep' : ''}" data-row="${p.id}">${shot ? html`<div class="pic">${shot}</div>` : ''}<button class="lmain" data-act="open" data-id="${p.id}"><h3>${nm(p.name)}</h3><p class="kind">${what(p)}${stars(g)}</p><p class="lf">${[tripText(e.travel), o, money(g) || costText(p)].filter(Boolean).join(', ')}</p>${hl.length ? html`<ul class="hl">${hl.map(h => html`<li>${h}</li>`)}</ul>` : ''}</button>
+    <div class="lyn"><button class="n" data-act="lno" data-id="${p.id}" aria-label="No to ${p.name}">${ic('x')}</button><button class="y" data-act="lyes" data-id="${p.id}" aria-pressed="${yes}" aria-label="Yes to ${p.name}">${ic('check')}</button></div></article>`;
+}
 // One card of the yes/no deck: a picture, the name, and what someone needs to decide.
 export function card(e, ctx, used) {
-  const p = e.p, g = A.gr[p.id], hl = highlights(e, ctx), o = openText(e.open), c = cautions(e, ctx).filter(x => !/hours aren/.test(x)), money = { PRICE_LEVEL_INEXPENSIVE: '$', PRICE_LEVEL_MODERATE: '$$', PRICE_LEVEL_EXPENSIVE: '$$$', PRICE_LEVEL_VERY_EXPENSIVE: '$$$$' }[g?.price];
+  const p = e.p, g = A.gr[p.id], hl = highlights(e, ctx), o = openText(e.open), c = cautions(e, ctx).filter(x => !/hours aren/.test(x));
   // Travel time and hours are already on the card, so only a reason that adds something is worth a line.
   const why = explain(e, ctx, { temp }).find(x => !/^It’s (about|open)/.test(x)), eat = p.cat === 'food' || p.cat === 'cafe', say = e.wild ? `Not your usual, but it’s ${e.travel.mode === 'walk' ? 'an easy walk' : 'an easy drive'}${p.notable ? ' and well known' : ''}.` : [eat ? /\s/.test(p.desc || '') && p.desc : nm(headline(e, ctx, A.places, used)) + '.', why].filter(Boolean).join(' ');
   return html`<article class="card" data-id="${p.id}"><button class="hit" data-act="open" data-id="${p.id}" aria-label="More about ${p.name}">${g?.photo ? html`<div class="pic"><img src="${g.photo.url}" alt="${p.name}" draggable="false"><span class="by">Photo: ${g.photo.who}, Google Maps</span></div>` : pic(p, '', true)}${e.wild ? html`<span class="flag">Something different</span>` : ''}</button>
-    <div class="body"><h2>${nm(p.name)}</h2><p class="kind">${p.cuisine && (p.cat === 'food' || p.cat === 'cafe') ? p.cuisine[0].toUpperCase() + p.cuisine.slice(1) : KINDS[p.kind].label}${g?.rating ? html`<b class="gr">${ic('star')}${g.rating} <span>(${(g.count || 0).toLocaleString()}) Google Maps</span></b>` : ''}</p>
-    <ul class="facts"><li>${ic(e.travel.mode === 'walk' ? 'walk' : 'car')}${tripText(e.travel)}</li>${o ? html`<li>${ic('clock')}${o}</li>` : ''}<li>${ic('ticket')}${money || costText(p)}</li></ul>
+    <div class="body"><h2>${nm(p.name)}</h2><p class="kind">${what(p)}${stars(g)}</p>
+    <ul class="facts"><li>${ic(e.travel.mode === 'walk' ? 'walk' : 'car')}${tripText(e.travel)}</li>${o ? html`<li>${ic('clock')}${o}</li>` : ''}<li>${ic('ticket')}${money(g) || costText(p)}</li></ul>
     ${hl.length ? html`<ul class="hl">${hl.map(h => html`<li>${h}</li>`)}</ul>` : ''}<p class="because">${say}${c[0] ? ' ' + c[0] : ''}</p></div>
     <span class="stamp y" aria-hidden="true">Yes</span><span class="stamp n" aria-hidden="true">No</span></article>`;
 }

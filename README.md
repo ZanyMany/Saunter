@@ -33,7 +33,7 @@ If one service is down the rest carry on: without weather, the engine leaves wea
 
 Works with no keys: profiles, own-words reading, recommendations, learning, map, search, filters, saved places, hotel section, live weather, live places, routing, and Creative Commons photos.
 
-Needs a Google Places key: public ratings, reviews and Google's hours. Paste one under Profile, Restaurant ratings (it stays in that browser), or set it in `src/config.js`. Restrict the key to your site's address first, because a key in a web page can be read by visitors. With a key, the Eat deck ranks its closest matches by rating. Without one, it ranks by taste, distance, opening hours and how well documented a place is, and shows no ratings. The adapter is written to Google's documentation but **has not been run against the real service**, because no key was available.
+Needs a Google Places key: public ratings, reviews and Google's hours. Paste one under Profile, Restaurant ratings (it stays in that browser), or set it in `src/config.js`. Restrict the key to your site's address first, because a key in a web page can be read by visitors. With a key, the Restaurants list ranks its closest matches by rating. Without one, it ranks by taste, distance, opening hours and how well documented a place is, and shows no ratings. The adapter is written to Google's documentation but **has not been run against the real service**, because no key was available.
 
 ## Data sources: limits and terms (checked 28 December 2026)
 

@@ -115,6 +115,7 @@ export function evaluate(p, ctx) {
   };
   const r = ratings[p.id] || p.rating; // A 4.9 from six people is worth less than a 4.6 from two thousand.
   if (r?.value) f.rating = clamp(((r.count ? (r.value * r.count + 4.1 * 40) / (r.count + 40) : r.value) - 3.4) / 1.3);
+  else if (ctx.boost?.rating) f.rating = .4; // when sorting by rating, an unknown sits below a good one and above a poor one
   if (p.reserve === 'required' && !mine) f.open *= u.plan >= 1 ? .85 : u.plan > 0 ? .7 : .45;
 
   let sum = 0, tot = 0; const parts = [], W = ctx.boost ? { ...WEIGHTS, ...ctx.boost } : WEIGHTS;

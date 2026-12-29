@@ -61,7 +61,7 @@ test('getting around: walking, both and driving', () => {
 });
 test('two filters of one kind mean either', () => { const n = f => recommend(db.places, ctx({ profile: relaxer }), { filters: f, count: 9999, varied: false }).length; assert.equal(n(['in', 'out']), n([])); assert.ok(n(['free', 'premium']) > n(['free'])); assert.ok(n(['in', 'food']) < n(['in'])); });
 
-import { buildDeck, highlights } from '../src/core/deck.js'; import { snapBeaches, edgePoints } from '../src/core/shore.js'; import { nearestOf } from '../src/core/engine.js';
+import { normalize } from '../src/core/normalize.js'; import { buildDeck, highlights } from '../src/core/deck.js'; import { snapBeaches, edgePoints } from '../src/core/shore.js'; import { nearestOf } from '../src/core/engine.js';
 const poolBeach = tapped('pool', 'beach'), full = (o) => { const c = ctx(o); c.nearest = nearestOf(db.places, db.centre, c.profile.stay); return c; };
 test('someone who only tapped pool and beach still gets variety', () => {
   const d = buildDeck(db.places, full({ profile: poolBeach, now: at(11, 14) })), ten = d.slice(0, 10), wet = ten.filter(e => ['beach', 'pool'].includes(e.p.kind)).length;
@@ -90,4 +90,12 @@ import { estimateTrip } from '../src/core/geo.js'; const estimate = (a, b) => es
 test('there is always a decent run of cards, day and night, and dislikes stay out', () => {
   for (const h of [9, 13, 17, 21]) { const d = buildDeck(db.places, full({ profile: poolBeach, now: at(h, 14) })); assert.ok(d.length >= 20, `${h}:00 gave ${d.length}`); }
   const no = { ...poolBeach, weights: { ...poolBeach.weights, shop: 0 } }; assert.ok(buildDeck(db.places, full({ profile: no, now: at(13, 14) })).slice(0, 15).every(e => e.p.cat !== 'shop'));
+});
+
+test('a restaurant name can say what it serves, and good ratings beat unknown ones', () => {
+  const mk = (id, name, extra = {}) => ({ type: 'node', id, lat: 21.1335 + id * 1e-5, lon: -86.7475, tags: { amenity: 'restaurant', name, ...extra } });
+  const list = normalize([mk(1, 'Tacos Rigo'), mk(2, 'Hanaichi'), mk(3, 'Casa Sol'), mk(4, 'China House', { cuisine: 'thai' })]); const by = n => list.find(p => p.name === n);
+  assert.equal(by('Tacos Rigo').cuisine, 'Mexican'); assert.equal(by('Hanaichi').cuisine, null); assert.equal(by('China House').cuisine, 'Thai');
+  const c = { ...full({ profile: poolBeach, now: at(13, 14) }), nearest: {}, ratings: { n2: { value: 4.6, count: 900 }, n3: { value: 3.6, count: 900 } }, boost: { rating: 26, taste: 30 } }; c.moment = { ...c.moment, origin: { lat: 21.1335, lon: -86.7475 } };
+  const s = n => evaluate(by(n), c).score; assert.ok(s('Hanaichi') > s('Tacos Rigo')); assert.ok(s('Tacos Rigo') > s('Casa Sol'));
 });
