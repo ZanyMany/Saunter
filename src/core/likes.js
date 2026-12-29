@@ -38,7 +38,7 @@ export function toggleLike(profile, id) {
   const l = like(id), on = !profile.likes.includes(id), w = { ...profile.weights }, likes = on ? [...profile.likes, id] : profile.likes.filter(x => x !== id);
   for (const k in l.w) {
     if (on) w[k] = Math.max(w[k] || 0, l.w[k]);
-    else if ((w[k] || 0) <= l.w[k] + .001) w[k] = Math.max(0, ...likes.map(x => like(x)?.w[k] || 0));
+    else if ((w[k] || 0) <= l.w[k] + .001) { const rest = Math.max(0, ...likes.map(x => like(x)?.w[k] || 0)); if (rest) w[k] = rest; else delete w[k]; } // back to no opinion
   }
   return { likes, weights: w };
 }

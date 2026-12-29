@@ -2,7 +2,7 @@
 // runs in claude.ai, copied to their private storage so it follows them.
 const KEY = 'saunter.v1';
 export const blankProfile = () => ({ likes: [], weights: {}, words: '', walkMins: 20, by: 'both', travel: 30, budget: 2, plan: 0, crowd: 0, stay: null });
-const blank = () => ({ v: 1, at: 0, onboarded: false, profile: blankProfile(), log: {}, events: [], today: {}, never: [], kept: {}, units: null, free: 210, place: null });
+const blank = () => ({ v: 1, at: 0, onboarded: false, profile: blankProfile(), log: {}, events: [], today: {}, yes: {}, never: [], kept: {}, units: null, free: 210, place: null });
 export let S = blank();
 let remote = null, timer = 0; const subs = new Set();
 const clean = d => ({ ...blank(), ...d, profile: { ...blankProfile(), ...d?.profile, by: d?.profile?.by || (d?.profile?.car === false ? 'walk' : 'both') } });
@@ -24,7 +24,7 @@ export async function connectRemote() {
 export const onRemote = f => subs.add(f);
 export function reset() { const u = S.units; S = blank(); S.units = u; save(); }
 
-const slim = p => { const { _h, ...q } = p; return q; };
+export const slim = p => { const { _h, ...q } = p; return q; };
 export function event(type, p) { save(s => { s.events.push({ id: p.id, type, at: Date.now() }); s.kept[p.id] = slim(p); }); }
 export function toggleSave(p) { const on = !S.log[p.id]?.saved; save(s => { s.log[p.id] = { ...s.log[p.id], saved: on, at: Date.now() }; s.kept[p.id] = slim(p); if (on) s.events.push({ id: p.id, type: 'save', at: Date.now() }); else s.events = s.events.filter(e => !(e.id === p.id && e.type === 'save')); }); return on; }
 export function been(p, stars) { save(s => { const l = s.log[p.id] || {}; s.events = s.events.filter(e => !(e.id === p.id && /^star|^visit/.test(e.type))); s.log[p.id] = { ...l, been: true, stars: stars ?? l.stars ?? null, beenAt: l.beenAt || Date.now() }; s.kept[p.id] = slim(p); s.events.push({ id: p.id, type: stars ? 'star' + stars : 'visit', at: Date.now() }); }); }

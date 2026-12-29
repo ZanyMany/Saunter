@@ -2,6 +2,7 @@
 // so a source can be replaced without touching the engine or the screens.
 import { config } from '../config.js';
 import { metres } from '../core/geo.js';
+import { edgePoints } from '../core/shore.js';
 
 const get = async (url, opt = {}, ms = 12000) => {
   const r = await fetch(url, { ...opt, signal: AbortSignal.timeout(ms) });
@@ -98,6 +99,15 @@ export async function around(lat, lon, dx, dy) {
   }
   return out;
 }
+// Every bit of beach sand around a point, taken from the map tiles.
+export async function sand({ lat, lon }) {
+  const x = tx(lon), y = ty(lat), rings = [];
+  await Promise.allSettled([-1, 0, 1].flatMap(i => [-1, 0, 1].map(async j => {
+    const a = x + i, b = y + j, l = (await tile(a, b)).layers.landcover; if (!l) return;
+    for (let k = 0; k < l.length; k++) { const f = l.feature(k); if (f.properties.subclass !== 'beach') continue; const e = f.extent * N; for (const r of f.loadGeometry()) rings.push(r.map(q => [(a * f.extent + q.x) / e * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (b * f.extent + q.y) / e))) * 180 / Math.PI])); }
+  })));
+  return edgePoints(rings);
+}
 export async function quickPlaces({ lat, lon }) {
   await tools(); const n = N, x = tx(lon), y = ty(lat), jobs = [], seen = new Map();
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) jobs.push([((x + i) % n + n) % n, y + j]);
@@ -136,12 +146,17 @@ export function photos(p) {
 // ---- Ratings and reviews: Google Places (New). Only runs with a key. ----
 // Google's terms: do not store this, credit Google and the review authors, and never
 // draw it on a map that isn't Google's. So it appears on the place page only.
+// The key stays in this browser. It is never saved with the profile or sent anywhere but Google.
+export const googleKey = () => { try { return config.googlePlacesKey || localStorage.getItem('saunter.gkey') || ''; } catch { return config.googlePlacesKey; } };
+export const setGoogleKey = k => { try { k ? localStorage.setItem('saunter.gkey', k) : localStorage.removeItem('saunter.gkey'); } catch { /* private mode */ } };
 export async function google(p) {
-  if (!config.googlePlacesKey) return null;
-  const f = ['id', 'displayName', 'rating', 'userRatingCount', 'priceLevel', 'currentOpeningHours.openNow', 'currentOpeningHours.weekdayDescriptions', 'reservable', 'reviews', 'googleMapsUri', 'editorialSummary'].map(x => 'places.' + x).join();
-  const d = await get('https://places.googleapis.com/v1/places:searchText', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': config.googlePlacesKey, 'X-Goog-FieldMask': f },
+  const key = googleKey(); if (!key) return null;
+  const f = ['id', 'location', 'displayName', 'rating', 'userRatingCount', 'priceLevel', 'currentOpeningHours.openNow', 'currentOpeningHours.weekdayDescriptions', 'reservable', 'reviews', 'googleMapsUri', 'editorialSummary', 'photos'].map(x => 'places.' + x).join();
+  const d = await get('https://places.googleapis.com/v1/places:searchText', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': f },
     body: JSON.stringify({ textQuery: p.name, pageSize: 1, locationBias: { circle: { center: { latitude: p.lat, longitude: p.lon }, radius: 250 } } }) });
-  const g = d.places?.[0]; if (!g) return null;
+  const g = d.places?.[0]; if (!g || (g.location && metres(p, { lat: g.location.latitude, lon: g.location.longitude }) > 300)) return null; // a different place with the same name
+  const ph = g.photos?.[0], by = ph?.authorAttributions?.[0];
   return { rating: g.rating, count: g.userRatingCount, price: g.priceLevel, openNow: g.currentOpeningHours?.openNow, week: g.currentOpeningHours?.weekdayDescriptions, reservable: g.reservable, summary: g.editorialSummary?.text, url: g.googleMapsUri,
+    photo: ph ? { url: `https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=800&key=${encodeURIComponent(key)}`, who: by?.displayName || 'Google user' } : null,
     reviews: (g.reviews || []).slice(0, 3).map(r => ({ who: r.authorAttribution?.displayName, link: r.authorAttribution?.uri, stars: r.rating, text: r.text?.text, when: r.relativePublishTimeDescription })) };
 }

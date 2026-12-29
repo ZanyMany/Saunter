@@ -52,6 +52,8 @@ function describe(t, kind) {
   return base + out + street + (t._area ? `${street ? ',' : ' in'} ${t._area}` : '') + '.';
 }
 
+// Map tiles carry no brand tag, so the names people already know from home are listed here.
+const CHAIN = /^(starbucks|mcdonald.?s|burger king|kfc|subway|domino.?s|pizza hut|wendy.?s|taco bell|dunkin|hooters|hard rock caf|bubba gump|chili.?s|applebee|tgi ?friday|denny.?s|ihop|outback steak|olive garden|johnny rockets|carl.?s jr|five guys|costa coffee|tim hortons|krispy kreme|baskin|h[äa]agen|dairy queen|little caesars|papa john|cinemex|cin[ée]polis|walmart|costco|oxxo|7.eleven|circle k|zara$|h&m|vips$|sanborns)/i;
 // Hotel names carry long chain suffixes that get in the way on a phone.
 const tidy = s => s.replace(/,? (Autograph|Tapestry) Collection.*$|, LXR.*$| (Hotel and Residences|Beach Resort (and|&) Spa|Resort (and|&) Spa)$/i, '').replace(/\s+/g, ' ').trim();
 const drop = /amphitheater|auditorium|response (vessel|barge)|community garden|trailhead$|cemetery|room \d|MLCD|fisheries|management area|marine life|neighborhood park|playground|dog park|mini park|community park|recreation center|school|triangle|tennis|parking|condominium/i;
@@ -75,7 +77,7 @@ export function normalize(elements, { notes = {} } = {}) {
     const p = {
       id, name: tidy(/[\u3040-\u9fff\uac00-\ud7af]/.test(t.name) && t['name:en'] ? t['name:en'] : t.name), kind, cat: k.cat, ...pos, env: k.env, mins: k.mins,
       cost: t.fee === 'no' ? 0 : t.fee === 'yes' && k.cost === 0 ? 1 : k.cost, costFrom: t.fee ? 'listed' : 'estimate',
-      busy: Math.max(0, Math.min(1, k.busy + (notable ? .15 : -.12))), notable, brand: !!t['brand:wikidata'] || !!t.brand,
+      busy: Math.max(0, Math.min(1, k.busy + (notable ? .15 : -.12))), notable, brand: !!t['brand:wikidata'] || !!t.brand || CHAIN.test(t.name),
       hours: t.opening_hours || null, reserve: t.reservation || null, access: t.access || null,
       phone: t.phone || t['contact:phone'] || null, web: t.website || t['contact:website'] || null,
       desc: describe(t, kind), cuisine: cuisine(t.cuisine) || null, wiki: t.wikidata || null,
@@ -88,6 +90,8 @@ export function normalize(elements, { notes = {} } = {}) {
     if (kind === 'trail' || kind === 'waterfall') p.caution = 'Check that the trail is open and the weather is safe before you set out.';
     if (has(kind, 'theatre', 'club', 'cinema')) p.caution = 'It depends what’s on, so check the programme.';
     if (kind === 'beach') p.caution = 'Check surf and lifeguard conditions before you swim.';
+    const Y = v => /^(yes|only|designated)$/.test(v || '');
+    p.hl = [t.outdoor_seating === 'yes' && 'Outdoor seating', Y(t.live_music) && 'Live music', (Y(t.microbrewery) || t.craft === 'brewery') && 'Brews its own beer', Y(t.cocktails) && 'Cocktails', (Y(t.reservation) || t.reservation === 'recommended') && 'Takes reservations', t['diet:vegan'] === 'only' ? 'All vegan' : Y(t['diet:vegan']) ? 'Vegan options' : Y(t['diet:vegetarian']) && 'Vegetarian options', Y(t.breakfast) && 'Breakfast', Y(t.air_conditioning) && 'Air conditioned', Y(t.takeaway) && 'Takeaway', Y(t.internet_access === 'wlan' ? 'yes' : t.internet_access) && 'Wi-Fi', Y(t.wheelchair) && 'Step-free'].filter(Boolean);
     merge(p, note); out.push(p);
   }
   // Same place mapped twice (a node and an outline): keep the better-documented one.

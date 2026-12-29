@@ -3,8 +3,10 @@ import { config } from './config.js';
 import * as store from './store.js';
 import { S } from './store.js';
 import * as live from './providers/live.js';
-import { makeMoment, recommend, evaluate, tasteWeights, learn, likedPlaces } from './core/engine.js';
+import { makeMoment, recommend, evaluate, tasteWeights, learn, likedPlaces, nearestOf } from './core/engine.js';
 import { INTEREST_IDS } from './core/taxonomy.js';
+import { buildDeck } from './core/deck.js';
+import { snapBeaches } from './core/shore.js';
 import { toggleLike } from './core/likes.js';
 import { normalize } from './core/normalize.js';
 import { metres } from './core/geo.js';
@@ -19,7 +21,7 @@ import * as V from './ui/views.js';
 const $ = s => document.querySelector(s), main = $('#main');
 export const A = {
   db: null, places: [], byId: new Map(), live: false, sample: true, world: [], cc: '', found: [],
-  view: 'discover', step: 0, draft: null, filters: new Set(), cats: new Set(), q: '', mode: 'you', mood: 'any',
+  view: 'discover', step: 0, draft: null, filters: new Set(), cats: new Set(), q: '', mode: 'you', mood: 'any', dish: null, deck: null, gr: {},
   seen: new Set(), seed: 0, preview: null, sky: null, area: null, atlas: null, sel: null, busy: {}, savedTab: 'saved', stack: [],
 };
 export const units = () => S.units || (/^en-(US|LR)|^my/.test(navigator.language) ? 'us' : 'metric');
@@ -37,16 +39,18 @@ export function origin() {
   return A.db.centre;
 }
 export function now() { if (A.preview == null) return new Date(); const d = new Date(), h = local(d, A.db.tz).h; return new Date(d.getTime() + (A.preview - h) * 36e5); }
-const MOODS = {
-  any: {}, slow: { w: { relax: .5, views: .2, adventure: -.5 } }, active: { w: { adventure: .6, nature: .3, relax: -.5, pools: -.4 } },
-  eat: { w: { food: .8 }, cats: ['food', 'cafe'] }, see: { w: { views: .45, culture: .45, photo: .45, unique: .3 } }, close: { travel: 12 },
+// What someone's in the mood for. `cats` narrows the deck; `w` leans the taste for now only.
+export const MOODS = {
+  any: { name: 'Anything', icon: 'sun' }, eat: { name: 'Eat', icon: 'food', w: { food: .8 }, cats: ['food'] }, coffee: { name: 'Coffee', icon: 'cafe', w: { food: .6, relax: .3 }, cats: ['cafe'] },
+  swim: { name: 'Swim', icon: 'beach', w: { swim: .7, pools: .7, relax: .3 }, cats: ['beach', 'pool'] }, see: { name: 'See sights', icon: 'culture', w: { views: .5, culture: .5, photo: .5, unique: .3 }, cats: ['culture', 'view'] },
+  active: { name: 'Get active', icon: 'hike', w: { adventure: .7, nature: .5 }, cats: ['nature', 'do'] }, shop: { name: 'Shop', icon: 'shop', w: { shop: .8 }, cats: ['shop'] }, out: { name: 'Go out', icon: 'glass', w: { night: .8 }, cats: ['fun'] },
 };
 export function context(at = now()) {
-  const mood = MOODS[A.mood] || {}, L = learn(S.events, A.byId), profile = { ...S.profile, ...(mood.travel ? { travel: Math.min(mood.travel, S.profile.travel) } : {}) }, weights = tasteWeights(profile, L.delta);
+  const mood = MOODS[A.mood] || {}, L = learn(S.events, A.byId), profile = S.profile, weights = tasteWeights(profile, L.delta);
   for (const k in mood.w || {}) weights[k] = Math.max(0, Math.min(1, weights[k] + mood.w[k]));
   if (INTEREST_IDS.every(k => !weights[k])) for (const k of ['views', 'relax', 'food', 'culture', 'nature']) weights[k] = .5;
   const today = new Date().toDateString(), hidden = new Set([...S.never, ...Object.keys(S.today).filter(k => S.today[k] === today)]);
-  return { moment: makeMoment({ now: at, tz: A.db.tz, origin: origin(), weather: wx(at.getTime()) }), profile, weights, learned: L, liked: likedPlaces(S.log, A.byId), hidden, trips, free: S.free || null, moodCats: mood.cats ? new Set(mood.cats) : null };
+  return { moment: makeMoment({ now: at, tz: A.db.tz, origin: origin(), weather: wx(at.getTime()) }), profile, weights, learned: L, liked: likedPlaces(S.log, A.byId), hidden, trips, free: S.free || null, nearest: nearestOf(A.places, origin(), profile.stay), moodCats: mood.cats ? new Set(mood.cats) : null };
 }
 export const judge = (p, c = context()) => evaluate(p, c);
 
@@ -77,6 +81,40 @@ async function livePhotos(root) { // one at a time, to be polite to Wikimedia
   }
 }
 
+// ---- The yes/no deck ----
+const day = () => new Date().toDateString();
+export const yeses = () => Object.keys(S.yes).filter(k => S.yes[k] === day()).map(k => A.byId.get(k) || S.kept[k]).filter(Boolean);
+const deckKey = () => [A.db.id, A.db.name, A.places.length, A.mood, A.dish, [...A.filters], [...A.cats], S.free, A.preview, A.sky?.sky, S.profile.stay, S.profile.likes, S.profile.by, S.profile.budget, S.profile.crowd, Object.keys(A.gr).length].join('|');
+export function deckContext() { const c = context(); if (A.mood === 'eat' || A.mood === 'coffee') { const r = {}; for (const k in A.gr) if (A.gr[k]?.rating) r[k] = { value: A.gr[k].rating, count: A.gr[k].count }; if (Object.keys(r).length) { c.ratings = r; c.boost = { rating: 26, taste: 30 }; } } return c; }
+function deal(keep = null) {
+  const c = deckContext(), said = yeses(); for (const p of said) c.hidden.add(p.id);
+  const noes = Object.keys(S.today).filter(k => S.today[k] === day()).map(k => A.byId.get(k)).filter(Boolean);
+  return buildDeck(A.places, c, { cats: A.cats.size ? A.cats : c.moodCats, dish: A.mood === 'eat' ? A.dish : null, filters: [...A.filters], noes, keep });
+}
+export function deck() { const k = deckKey(); if (A.deck?.key !== k) { A.deck = { key: k, list: deal(), past: A.deck?.past || [] }; rate(); } return A.deck.list; }
+// With a Google key, look up real ratings for the likeliest few, then put the best first.
+async function rate() {
+  if (!A.live || !live.googleKey() || !(A.mood === 'eat' || A.mood === 'coffee')) return;
+  const want = A.deck.list.slice(0, 12).map(e => e.p).filter(p => !(p.id in A.gr)); if (!want.length || Object.keys(A.gr).length > 72) return;
+  const key = A.deck.key, got = await Promise.all(want.map(p => live.google(p).then(g => [p.id, g], () => [p.id, null]))); for (const [id, g] of got) A.gr[id] = g;
+  if (A.deck?.key === key && A.view === 'discover' && !sheet.open) { A.deck = null; draw(); }
+}
+let flying = false;
+export function answer(id, yes, dx = 0) {
+  if (flying || A.deck?.list[0]?.p.id !== id) return; const p = A.deck.list[0].p, card = $('#deck .card'); flying = true;
+  store.save(s => { if (yes) { s.yes[id] = day(); s.kept[id] = store.slim(p); s.events.push({ id, type: 'yes', at: Date.now() }); } else s.today[id] = day(); });
+  A.deck.past.push({ e: A.deck.list[0], yes }); const next = A.deck.list[1]; if (card) { card.style.transition = ''; card.classList.add(yes ? 'goyes' : 'gono'); if (dx) card.style.setProperty('--dx', dx + 'px'); }
+  setTimeout(() => { flying = false; if (!A.deck) return; A.deck.list = next ? deal(next) : []; V.redeck(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 230);
+}
+function undo() { const l = A.deck?.past.pop(); if (!l) return; store.save(s => { delete s.yes[l.e.p.id]; delete s.today[l.e.p.id]; if (l.yes) { const i = s.events.findLastIndex?.(x => x.id === l.e.p.id && x.type === 'yes') ?? -1; if (i >= 0) s.events.splice(i, 1); } }); A.deck.list = [l.e, ...A.deck.list.filter(e => e.p.id !== l.e.p.id)]; V.redeck(l.yes ? 'fromyes' : 'fromno'); }
+// Swiping. Vertical movement still scrolls the page.
+let drag = null;
+document.addEventListener('pointerdown', e => { const c = e.target.closest?.('#deck .card:first-child'); if (!c || flying || (e.pointerType === 'mouse' && e.button)) return; drag = { c, x: e.clientX, t: e.timeStamp, dx: 0, id: e.pointerId }; });
+document.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.id) return; drag.dx = e.clientX - drag.x; if (Math.abs(drag.dx) < 7 && !drag.on) return; if (!drag.on) { drag.on = true; drag.c.setPointerCapture?.(e.pointerId); drag.c.style.transition = 'none'; } drag.c.style.transform = `translateX(${drag.dx}px) rotate(${drag.dx / 22}deg)`; drag.c.style.setProperty('--yes', Math.max(0, Math.min(1, drag.dx / 90))); drag.c.style.setProperty('--no', Math.max(0, Math.min(1, -drag.dx / 90))); });
+const drop = e => { if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; if (!d.on) return; swiped = Date.now(); const quick = Math.abs(d.dx) / Math.max(1, e.timeStamp - d.t) > .55 && Math.abs(d.dx) > 32; if (e.type === 'pointerup' && (Math.abs(d.dx) > 88 || quick)) return answer(d.c.dataset.id, d.dx > 0, d.dx); d.c.style.transition = ''; d.c.style.transform = ''; d.c.style.setProperty('--yes', 0); d.c.style.setProperty('--no', 0); };
+let swiped = 0; document.addEventListener('pointerup', drop); document.addEventListener('pointercancel', drop);
+document.addEventListener('click', e => { if (Date.now() - swiped < 350 && e.target.closest?.('#deck')) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 // ---- Sheets ----
 const sheet = $('#sheet');
 export function openSheet(content, kind = '') { $('#sheet-in').innerHTML = content; sheet.className = kind && 'is-' + kind; if (!sheet.open) sheet.showModal(); $('#sheet-in').scrollTop = 0; after($('#sheet-in')); }
@@ -104,24 +142,26 @@ function zoneFor({ cc, lon }) { // only used if the weather service, which knows
   return lonZone(lon);
 }
 async function goTo(pos) {
-  const me = ++run, first = !S.onboarded; let raw = [], any = false, at = Date.now(), error;
+  const me = ++run, first = !S.onboarded; let raw = [], any = false, at = Date.now(), error, sand = null, last = null;
   if (sheet.open) closeSheet(); A.busy.area = pos.name; A.preview = null; A.sky = null; draw(); scrollTo(0, 0);
   let w = null; const wx = live.weather(pos).then(x => { w = x; if (any && me === run) { A.weather = x; A.db.tz = x.tz; draw(); } }).catch(() => {});
   if (pos.gps) live.townName(pos).then(n => { if (n && me === run) { pos.name = n; store.save(s => { if (s.place) s.place.name = n; }); if (any) { A.db.name = n; if (!sheet.open) draw(); } } }).catch(() => {});
   const add = r => {
-    if (me !== run) return; raw = raw.concat(r.elements); at = Math.min(at, r.at);
+    if (me !== run) return; last = r; raw = raw.concat(r.elements); at = Math.min(at, r.at);
     // Detailed records win over the quick ones for the same place.
     const m = new Map(); for (const e of raw) { const k = e.type + e.id, o = m.get(k); if (!o || Object.keys(e.tags || {}).length >= Object.keys(o.tags || {}).length) m.set(k, e); }
     if (pos.hotel) { const t = { n: 'node', w: 'way', r: 'relation' }[pos.hotel.id[0]], k = t + pos.hotel.id.slice(1); if (!m.has(k)) m.set(k, { type: t, id: +pos.hotel.id.slice(1), lat: pos.lat, lon: pos.lon, tags: { name: pos.hotel.name, tourism: 'hotel' } }); }
-    const list = normalize([...m.values()]).filter(p => metres(p, pos) < 30000); if (!list.some(p => p.kind !== 'hotel')) return;
+    let list = normalize([...m.values()]).filter(p => metres(p, pos) < 30000);
+    const at0 = pos.hotel ? list.find(p => p.id === pos.hotel.id) || { ...pos.hotel, lat: pos.lat, lon: pos.lon } : list.find(p => p.id === S.profile.stay); list = snapBeaches(list, pos, sand, at0); if (!list.some(p => p.kind !== 'hotel')) return;
     A.weather = w; A.db = { id: 'live', name: pos.name, tz: w?.tz || pos.tz || (pos.gps ? Intl.DateTimeFormat().resolvedOptions().timeZone : zoneFor(pos)), centre: pos, photos: {}, taken: new Date(at).toISOString().slice(0, 10) }; use(list);
     const hotels = A.places.filter(p => p.kind === 'hotel'), h = pos.hotel && (A.byId.get(pos.hotel.id) || hotels.filter(p => metres(p, pos) < 200).sort((a, b) => metres(a, pos) - metres(b, pos))[0]);
     store.save(s => { s.place = pos; if (h) s.profile.stay = h.id; else if (!hotels.some(p => p.id === s.profile.stay)) s.profile.stay = null; s.onboarded = true; });
     if (!any) { any = true; delete A.busy.area; A.seen.clear(); if (A.atlas) { A.atlas.destroy(); A.atlas = null; } if (first) A.view = 'discover'; }
     if (!sheet.open) draw();
   };
+  const shore = live.sand(pos).then(x => { sand = x; if (last && x.length) add({ elements: [], at }); }).catch(() => {});
   await Promise.race([wx, new Promise(r => setTimeout(r, 1500))]); // a moment for the weather and time zone
-  await Promise.allSettled([live.quickPlaces(pos).then(add), live.places(pos).then(add)].map(p => p.catch(e => { error = e; })));
+  await Promise.allSettled([live.quickPlaces(pos).then(add), live.places(pos).then(add), shore].map(p => p.catch(e => { error = e; })));
   if (me === run && A.places.filter(p => p.kind !== 'hotel').length < 15) { if (any) toast('Not much is mapped here. Looking a little further out.'); await live.places(pos, 20000).then(add).catch(e => { error = e; }); }
   if (me !== run) return;
   if (!any) { delete A.busy.area; toast(error ? 'The place services aren’t answering. Try again in a minute.' : `Nothing is mapped near ${pos.name}. Try a bigger town.`); draw(); }
@@ -139,7 +179,10 @@ const acts = {
   never: d => { const p = find(d.id); store.save(s => { s.never.push(d.id); }); store.event('notme', p); toast('Got it. You’ll see fewer places like this.'); closeSheet(); draw(); },
   been: d => { const p = find(d.id), on = S.log[d.id]?.been; on ? store.notBeen(p) : store.been(p); redrawPlace(p); if (!sheet.open) draw(); },
   rate: d => { const p = find(d.id); store.been(p, +d.n); toast(+d.n >= 4 ? 'More like this from now on' : +d.n <= 2 ? 'Fewer like this from now on' : 'Rating saved'); redrawPlace(p); if (!sheet.open) draw(); },
-  again: () => { V.shown().forEach(id => A.seen.add(id)); A.seed++; draw(); $('#picks')?.scrollIntoView({ block: 'start' }); },
+  yes: d => answer(d.id, true), no: d => answer(d.id, false), undo, unyes: d => { store.save(s => { delete s.yes[d.id]; }); A.deck = null; draw(); },
+  mood: d => { A.mood = d.v; A.dish = null; A.cats.clear(); if (d.v !== 'any') A.filters.clear(); draw(); }, dish: d => { A.dish = d.v || null; draw(); },
+  choose: () => { const c = context(), b = yeses().map(p => evaluate(p, c)).sort((a, b) => b.score - a.score)[0]; if (b) { toast('Go with this one'); openPlace(b.p.id); } },
+  gkey: () => { const v = $('#gkey').value.trim(); if (/^•+$/.test(v)) return; live.setGoogleKey(v); A.gr = {}; A.deck = null; toast(v ? 'Ratings are on. Tap Eat to try them.' : 'Ratings are off'); draw(); },
   moment: () => openSheet(V.momentSheet(), 'short'), filters: () => openSheet(V.filterSheet(), 'short'), area: () => openSheet(V.areaSheet(), 'short'), source: () => openSheet(V.sourceSheet(), 'short'), stay: () => openSheet(V.staySheet(), 'short'),
   sky: d => { A.sky = d.v === 'real' ? null : { sky: d.v, temp: { rain: 23, storm: 23, cloudy: 25 }[d.v] }; openSheet(V.momentSheet(), 'short'); sky(); },
   nowtime: () => { A.preview = null; openSheet(V.momentSheet(), 'short'); sky(); },
@@ -174,7 +217,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'words') { store.save(s => { s.profile.words = t.value; }); const b = $('#next'); if (b) b.textContent = V.nextText(); }
   else if (t.id === 'whereq') lookFor(t.value); else if (t.id === 'country') country(t.value);
   else if (t.name === 'stay' && document.body.dataset.view !== 'onboard') { store.save(s => { s.profile.stay = t.value || null; }); A.seen.clear(); closeSheet(); draw(); }
-  else if (t.id === 'free') { store.save(s => { s.free = +t.value; }); draw(); } else if (t.id === 'mood') { A.mood = t.value; A.seen.clear(); draw(); }
+  else if (t.id === 'free') { store.save(s => { s.free = +t.value; }); draw(); }
   else if (t.id === 'hour') { A.preview = +t.value; $('#hour-o').textContent = V.hourText(A.preview); sky(); }
   else if (t.id === 'q') { A.q = t.value; V.showMap(true); }
 });
@@ -190,7 +233,7 @@ async function lookFor(q) {
   }, 320);
 }
 function country(cc) { A.cc = cc; const k = A.world.find(x => x.c === cc), s = $('#country'), i = $('#whereq'); if (s) s.value = cc; if (!k) { A.found = []; return i?.value.trim() ? lookFor(i.value) : show(); } if (i) { i.value = ''; i.placeholder = `Hotel or town in ${k.n}`; } A.found = live.townsIn(k); turn++; show({ head: `Main towns in ${k.n}` }); }
-document.addEventListener('keydown', e => { const s = e.target.closest?.('.strip'); if (s && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { s.scrollBy({ left: (e.key === 'ArrowLeft' ? -1 : 1) * 260, behavior: 'smooth' }); e.preventDefault(); } });
+document.addEventListener('keydown', e => { if (e.target.closest?.('#deck') && /^Arrow(Left|Right)$/.test(e.key) && A.deck?.list[0]) { e.preventDefault(); answer(A.deck.list[0].p.id, e.key === 'ArrowRight'); return; } const s = e.target.closest?.('.strip'); if (s && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { s.scrollBy({ left: (e.key === 'ArrowLeft' ? -1 : 1) * 260, behavior: 'smooth' }); e.preventDefault(); } });
 addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VIEWS.includes(v) && v !== A.view) { A.view = v; if (sheet.open) closeSheet(); draw(); scrollTo(0, 0); } });
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => after(document), 200); });
 new MutationObserver(() => after(document)).observe(document.documentElement, { attributeFilter: ['data-theme'] });
@@ -210,5 +253,5 @@ new MutationObserver(() => after(document)).observe(document.documentElement, { 
     A.db = db; use(db.places); A.weather = { temp: 27, sky: 'clear', wind: 16, source: 'example' }; draw();
   }
   store.connectRemote();
-  setInterval(() => { if (A.db && !sheet.open && A.view === 'discover' && !document.hidden && S.onboarded && !document.activeElement?.matches('select,input,textarea')) draw(); }, 5 * 6e4);
+  setInterval(() => { if (A.db && !drag && !flying && !sheet.open && A.view === 'discover' && !document.hidden && S.onboarded && !document.activeElement?.matches('select,input,textarea')) draw(); }, 5 * 6e4);
 })();

@@ -1,16 +1,17 @@
 // The screens. Each returns markup; app.js handles the taps.
 import { html, nm, raw, ic, esc, link, safeUrl } from './bits.js';
-import { A, context, judge, now, origin, wx, units } from '../app.js';
+import { A, MOODS, context, deckContext, deck, yeses, judge, now, origin, wx, units, after } from '../app.js';
+import { googleKey } from '../providers/live.js';
 import { S } from '../store.js';
 import { recommend, explain, headline, cautions, WEIGHTS, FACTOR_NAMES, learn } from '../core/engine.js';
 import { FILTERS, CATS, KINDS, INTEREST_IDS } from '../core/taxonomy.js';
-import { like } from '../core/likes.js';
+import { like, LIKES } from '../core/likes.js';
 import { metres } from '../core/geo.js';
 import { clock } from '../core/hours.js';
 import { time, day, local } from '../core/clock.js';
 import { sunTimes } from '../core/sun.js';
 import { config } from '../config.js';
-import { lead, row, mini, facts, pic, heart, access, badge, temp, dist, tripText, costText, openText } from './cards.js';
+import { card, row, mini, facts, pic, heart, access, badge, temp, dist, tripText, costText, openText } from './cards.js';
 import * as F from './profileform.js';
 import { Atlas } from '../map.js';
 
@@ -24,33 +25,43 @@ function arc(m) { // the sun's path today, with now marked on it
   const pts = Array.from({ length: 41 }, (_, i) => r + (s - r) * i / 40).map(v => `${x(v).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   return raw(`<svg class="arc" viewBox="0 0 360 96" role="img" aria-label="Sunrise ${clock(r)}, sunset ${clock(s)}"><line x1="0" x2="360" y1="74" y2="74"/><polyline points="${pts}"/>${up ? `<circle cx="${x(t).toFixed(1)}" cy="${y(t).toFixed(1)}" r="9"/>` : ''}<text x="20" y="91">${clock(r)}</text><text x="340" y="91" text-anchor="end">${clock(s)}</text></svg>`);
 }
-const FREE = [[60, 'an hour'], [210, 'a few hours'], [330, 'half a day'], [0, 'all day']], MOOD = [['any', 'anything'], ['slow', 'something slow'], ['active', 'being active'], ['eat', 'eating'], ['see', 'seeing something'], ['close', 'staying close by']];
+const FREE = [[60, 'an hour'], [210, 'a few hours'], [330, 'half a day'], [0, 'all day']];
 const pick = (id, v, o, label) => html`<select id="${id}" aria-label="${label}">${o.map(([k, n]) => html`<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${n}</option>`)}</select>`;
-const chips = () => { const n = A.filters.size + A.cats.size; return html`<div class="chips scroll"><button class="chip ${n ? 'on' : ''}" data-act="filters">${ic('tune')}Filters${n ? ` (${n})` : ''}</button>${[...A.filters].map(id => { const f = FILTERS.find(x => x.id === id); return html`<button class="chip on" data-act="clearone" data-v="${id}">${f.name}</button>`; })}</div>`; };
+const filterChips = () => { const n = A.filters.size + A.cats.size; return html`<button class="chip ${n ? 'on' : ''}" data-act="filters">${ic('tune')}Filters${n ? ` (${n})` : ''}</button>${[...A.filters].map(id => { const f = FILTERS.find(x => x.id === id); return html`<button class="chip on" data-act="clearone" data-v="${id}">${f.name}</button>`; })}`; };
+// When someone's hungry, the first question is what kind of food. Their own picks come first.
+const dishes = () => { const l = LIKES.filter(x => x.group === 'Food' && !['coffee', 'sweet'].includes(x.id) && A.places.some(p => p.cat === 'food' && x.is(p) && metres(p, origin()) < 5000)).sort((a, b) => S.profile.likes.includes(b.id) - S.profile.likes.includes(a.id)); return l.length ? html`<button class="chip ${A.dish ? '' : 'on'}" data-act="dish" data-v="" aria-pressed="${!A.dish}">Any food</button>${l.map(x => html`<button class="chip ${A.dish === x.id ? 'on' : ''}" data-act="dish" data-v="${x.id}" aria-pressed="${A.dish === x.id}">${ic(x.icon)}${x.name}</button>`)}` : ''; };
 
 export function discover() {
   const c = context(), m = c.moment, w = m.weather, o = origin();
-  const opt = { filters: [...A.filters], cats: A.cats.size ? A.cats : c.moodCats };
-  const picks = recommend(A.places, c, { ...opt, count: 5, skip: A.seen, seed: A.seed });
-  // Lead with a picture when a near-equal pick has one.
-  if (picks[0] && !picks[0].p.photos?.length) {
-    const best = picks[0].score, alt = recommend(A.places, c, { ...opt, count: 60, varied: false }).find(e => e.p.photos?.length && best - e.score < .06 && !A.seen.has(e.p.id));
-    if (alt) { const i = picks.findIndex(e => e.p.id === alt.p.id); picks.splice(i < 0 ? picks.length - 1 : i, 1); picks.unshift(alt); }
-  }
-  onscreen = picks.map(e => e.p.id); const used = new Set();
   const src = w?.source === 'example' ? 'Example weather' : w?.source === 'preview' ? 'Preview' : '';
   return html`<header class="sky"><div class="wrap"><div class="top"><button class="place" data-act="area">${ic('pin')}<span>${A.db.name === 'you' ? 'Near you' : A.db.name}</span></button><button class="now" data-act="moment"><b>${day(m.now, m.tz)}, ${time(m.now, m.tz)}</b><span>${w ? `${SKY[w.sky]}, ${temp(w.temp)}` : 'Weather unavailable'}${src ? html`<em>${src}</em>` : ''}</span></button></div>
-    <h1>I have ${pick('free', S.free, FREE, 'How long you have')} and I feel like ${pick('mood', A.mood, MOOD, 'What you feel like')}.</h1>${arc(m)}</div></header>
-  ${A.live ? '' : html`<p class="sample"><span>Sample places in Honolulu. This preview can’t see where you are.</span></p>`}<div class="wrap" id="picks">${chips()}${picks.length ? html`<div class="now-grid">${lead(picks[0], c, used)}<section class="also"><h2 class="sec">Also right for you now</h2>${picks.slice(1).map(e => row(e, c, { used }))}<button class="btn wide" data-act="again">${ic('again')}Show me something else</button></section></div>` : empty('Nothing fits all of that right now', 'Loosen a filter, give yourself longer, or raise the longest trip you’d make in Profile.', html`<button class="btn" data-act="clear">Clear filters</button><button class="btn quiet" data-act="moment">Change the time</button>`)}</div>
+    <h1>I have <span class="nb">${pick('free', S.free, FREE, 'How long you have')}.</span> What sounds good?</h1>
+    <div class="moods" role="group" aria-label="What you feel like">${Object.entries(MOODS).map(([k, x]) => html`<button data-act="mood" data-v="${k}" aria-pressed="${A.mood === k}"><span>${ic(x.icon)}</span>${x.name}</button>`)}</div></div></header>
+  ${A.live ? '' : html`<p class="sample"><span>Sample places in Honolulu. This preview can’t see where you are.</span></p>`}
+  <div class="wrap decide"><div class="chips scroll">${A.mood === 'eat' ? dishes() : ''}${filterChips()}</div><div class="deckrow"><section id="deck" aria-label="Suggestions, one at a time">${deckBox()}</section><section id="yeses">${yesBox()}</section></div></div>
   ${sunset(c)}${hotelBand(c)}
   <footer class="wrap note"><p>Starting from ${o.gps ? 'your location' : o.name}. Travel times are ${A.live ? 'estimates until you open a place' : 'estimates'}. <button class="tl" data-act="source">Where this comes from</button></p></footer>`;
 }
+function deckBox(from = '') {
+  const l = deck(), c = deckContext(), used = new Set(), past = A.deck.past.length; onscreen = l.slice(0, 2).map(e => e.p.id);
+  if (!l.length) return html`<div class="done"><h2>${yeses().length ? 'That’s everything that fits' : 'Nothing left that fits right now'}</h2><p>${yeses().length ? 'Your yeses are ready below.' : 'Try another mood, loosen a filter or give yourself longer.'}</p><div class="acts">${A.mood !== 'any' || A.dish ? html`<button class="btn" data-act="mood" data-v="any">Show me anything</button>` : ''}${A.filters.size + A.cats.size ? html`<button class="btn quiet" data-act="clear">Clear filters</button>` : ''}${past ? html`<button class="btn quiet" data-act="undo">Undo the last one</button>` : ''}</div></div>`;
+  return html`<div class="stack ${from}">${l.slice(0, 2).map(e => card(e, c, used))}</div>
+  <div class="ask"><button class="no" data-act="no" data-id="${l[0].p.id}" aria-label="No to ${l[0].p.name}">${ic('x')}No</button><button class="ib undo" data-act="undo" ${past ? '' : 'disabled'} aria-label="Undo the last one">${ic('back')}</button><button class="yes" data-act="yes" data-id="${l[0].p.id}" aria-label="Yes to ${l[0].p.name}">${ic('check')}Yes</button></div>
+  <p class="left">${past ? `${l.length} more to look at` : 'Swipe right for yes, left for no, or tap the card for details'}</p>`;
+}
+// Everything they've said yes to today, with the last step made easy.
+function yesBox() {
+  const y = yeses(), c = context(); if (!y.length) return '';
+  return html`<h2 class="sec">You said yes to ${y.length === 1 ? 'this' : `these ${y.length}`}</h2>${y.map(p => judge(p, c)).sort((a, b) => b.score - a.score).map(e => html`<article class="yrow"><button data-act="open" data-id="${e.p.id}"><b>${e.p.name}</b><span>${tripText(e.travel)}${openText(e.open) ? ', ' + openText(e.open).toLowerCase() : ''}</span></button><a class="btn" href="${directions(e)}" target="_blank" rel="noopener">Go</a><button class="ib" data-act="unyes" data-id="${e.p.id}" aria-label="Remove ${e.p.name}">${ic('x')}</button></article>`)}${y.length > 1 ? html`<button class="btn quiet wide" data-act="choose">Can’t decide? Choose for me</button>` : ''}`;
+}
+export function redeck(from) { const d = document.getElementById('deck'); if (!d) return; const f = d.contains(document.activeElement) && document.activeElement.dataset.act; d.innerHTML = deckBox(from); document.getElementById('yeses').innerHTML = yesBox(); if (f) d.querySelector(`[data-act=${f}]`)?.focus({ preventScroll: true }); after(d); }
+const directions = e => /iPhone|iPad|Mac/.test(navigator.userAgent) ? `https://maps.apple.com/?daddr=${e.p.lat},${e.p.lon}&dirflg=${e.travel.mode === 'walk' ? 'w' : 'd'}` : `https://www.google.com/maps/dir/?api=1&destination=${e.p.lat},${e.p.lon}&travelmode=${e.travel.mode === 'walk' ? 'walking' : 'driving'}`;
 const empty = (h, p, b = '') => html`<div class="empty"><h2>${h}</h2><p>${p}</p><div class="acts">${b}</div></div>`;
 
 function sunset(c) { // plan ahead: what would be best 40 minutes before sunset?
   const m = c.moment; if (!(m.toSunset > 110 && m.toSunset < 900)) return '';
   const at = new Date(m.sun.set - 40 * 6e4), c2 = context(at), list = recommend(A.places, { ...c2, free: null }, { count: 12, cats: new Set(['view', 'beach']), varied: false }).filter(e => !onscreen.includes(e.p.id)), best = list.find(e => e.p.sunset) || list[0]; if (!best || c2.moment.weather?.sky === 'rain' || c2.moment.weather?.sky === 'storm') return '';
-  return html`<section class="band dusk"><div class="wrap"><h2>Sunset is at ${time(m.sun.set, m.tz)}</h2><div class="split"><button class="hit" data-act="open" data-id="${best.p.id}" aria-label="Open ${best.p.name}">${pic(best.p, 'wide')}</button><div><h3>${nm(best.p.name)}</h3><p>${best.p.desc} Leave by ${time(new Date(at - best.travel.mins * 6e4), m.tz)} to be there in good time.</p>${facts(best)}<div class="acts"><button class="btn" data-act="open" data-id="${best.p.id}">See this place</button></div></div></div></div></section>`;
+  return html`<section class="band dusk"><div class="wrap"><h2>Sunset is at ${time(m.sun.set, m.tz)}</h2>${arc(m)}<div class="split"><button class="hit" data-act="open" data-id="${best.p.id}" aria-label="Open ${best.p.name}">${pic(best.p, 'wide')}</button><div><h3>${nm(best.p.name)}</h3><p>${best.p.desc} Leave by ${time(new Date(at - best.travel.mins * 6e4), m.tz)} to be there in good time.</p>${facts(best)}<div class="acts"><button class="btn" data-act="open" data-id="${best.p.id}">See this place</button></div></div></div></div></section>`;
 }
 function hotelBand(c) {
   const h = S.profile.stay && A.byId.get(S.profile.stay); if (!h) return '';
@@ -90,7 +101,7 @@ export function profile() {
     <h2 class="sec">On a normal day out</h2>${F.practical(S.profile)}
     <h2 class="sec">Where you’re staying</h2><p>${h ? h.name : 'Not set'}</p><div class="acts"><button class="btn quiet" data-act="stay">${h ? 'Change' : 'Choose'}</button></div></section>
   <section><h2 class="sec">Fine-tune it</h2>${F.interests(S.profile.weights, L.delta)}<p class="small">${L.count ? `We’ve learned from ${L.count} of your saves, visits and ratings.` : 'Save, rate or dismiss places and we’ll adjust these for you.'}</p>${L.count ? html`<div class="acts"><button class="btn quiet" data-act="forget">Forget what you’ve learned</button></div>` : ''}
-    <h2 class="sec">Units</h2><div class="tabs"><button data-act="units" data-v="metric" aria-pressed="${units() === 'metric'}">Kilometres, °C</button><button data-act="units" data-v="us" aria-pressed="${units() === 'us'}">Miles, °F</button></div>
+    ${A.live ? html`<h2 class="sec">Restaurant ratings</h2><p class="small">No free source has public ratings. With your own ${link('https://developers.google.com/maps/documentation/places/web-service/get-api-key', 'Google Places key')}, the Eat deck shows Google’s ratings and photos and puts the best rated first. The key stays in this browser.</p><div class="find"><input type="text" id="gkey" placeholder="Paste a Google Places key" value="${googleKey() ? '••••••••' : ''}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Google Places key"></div><div class="acts"><button class="btn quiet" data-act="gkey">Save key</button></div>` : ''}<h2 class="sec">Units</h2><div class="tabs"><button data-act="units" data-v="metric" aria-pressed="${units() === 'metric'}">Kilometres, °C</button><button data-act="units" data-v="us" aria-pressed="${units() === 'us'}">Miles, °F</button></div>
     <h2 class="sec">Your data</h2><p>Your profile stays on this device${window.claude ? ' and in your private Claude storage' : ''}. <button class="tl" data-act="source">Where place information comes from</button></p><div class="acts"><button class="btn quiet" data-act="wipe">Start over</button></div></section></div>`;
 }
 // Keeps the sliders in step when something is tapped above them.
@@ -155,7 +166,7 @@ export function place(p) {
   <div class="acts"><a class="btn" href="${dir}" target="_blank" rel="noopener">Directions</a><button class="btn quiet" data-act="save" data-id="${p.id}"><span>${l.saved ? 'Saved' : 'Save'}</span></button><button class="btn quiet ${l.been ? 'on' : ''}" data-act="been" data-id="${p.id}">${l.been ? 'You’ve been' : 'I’ve been'}</button><button class="btn quiet" data-act="onmap" data-id="${p.id}">On the map</button></div>
   ${l.been ? html`<div class="rate"><p>How was it?</p>${stars(p, l)}</div>` : ''}
   ${caut.length ? html`<p class="care">${ic('info')}<span>${caut.join(' ')}</span></p>` : ''}
-  <section class="fit"><h2>Why this ${e.score >= .7 ? 'fits' : e.score >= .5 ? 'could suit' : 'isn’t an obvious fit for'} you</h2><p>${explain(e, c, { temp }).join(' ')}</p>${e.blocks.length ? html`<p class="small">Held back because ${e.blocks.map(b => ({ closed: 'it’s closed now', closing: 'it closes very soon', weather: 'the weather is wrong for it', time: 'it’s the wrong time of day', far: 'it’s further than you like to go', long: 'it needs more time than you have', taste: 'it isn’t really your thing', guests: 'it’s for hotel guests', chain: 'it’s a chain' }[b])).join(' and ')}.</p>` : ''}
+  <section class="fit"><h2>Why this ${e.score >= .7 ? 'fits' : e.score >= .5 ? 'could suit' : 'isn’t an obvious fit for'} you</h2><p>${explain(e, c, { temp }).join(' ')}</p>${e.blocks.length ? html`<p class="small">Held back because ${e.blocks.map(b => ({ closed: 'it’s closed now', closing: 'it closes very soon', weather: 'the weather is wrong for it', time: 'it’s the wrong time of day', far: 'it’s further than you like to go', long: 'it needs more time than you have', taste: 'it isn’t really your thing', guests: 'it’s for hotel guests', chain: 'it’s a chain', closer: 'there’s one closer to you' }[b])).join(' and ')}.</p>` : ''}
     <details><summary>How this was worked out</summary><ul class="bars">${e.parts.map(x => html`<li><span>${FACTOR_NAMES[x.k]}</span><b>${LV(x.v)}</b><i style="--v:${x.v.toFixed(2)};--w:${(x.w / WEIGHTS.taste).toFixed(2)}"></i></li>`)}</ul><p class="small">Longer tracks count for more. Taste makes up ${Math.round(e.parts.filter(x => x.k === 'taste' || x.k === 'history').reduce((s, x) => s + x.w, 0) / tot * 100)}% of this result and being well known ${Math.round(WEIGHTS.popular / tot * 100)}%.${miss.length ? ` Left out because there’s no data: ${miss.map(x => FACTOR_NAMES[x].toLowerCase()).join(', ')}.` : ''}</p></details></section>
   <dl class="info">${line('walk', 'Getting there', html`${e.trip.walk < 150 ? `${e.trip.walk} min on foot, ` : ''}${e.trip.drive} min by car. ${dist(e.trip.metres)} away in a straight line.${e.trip.source === 'estimate' && !A.live ? ' Times are estimates.' : ''}`)}
     ${line('clock', 'Hours', html`${openText(e.open) || (p.alwaysOpen ? 'No set hours are listed' : 'Not listed')}${p.hours ? html`<span class="small">${p.hours}</span>` : ''}${p.hoursNote ? html`<span class="small">${p.hoursNote}</span>` : ''}${g?.week ? html`<span class="small">From Google Maps: ${g.week.join('; ')}</span>` : ''}`)}
@@ -174,7 +185,7 @@ const head = t => html`<div class="bar"><h2>${t}</h2><button class="ib" data-act
 export function momentSheet() {
   const h = local(now(), A.db.tz).h, w = wx(), real = A.weather?.source !== 'example';
   return html`${head('What if it were…')}<div class="pbody"><p>See how your picks change with the time and the weather.</p><div class="slide"><label for="hour">Time in ${A.db.name}</label><output id="hour-o">${hourText(h)}</output><input type="range" id="hour" min="6" max="23" step="0.5" value="${Math.max(6, Math.min(23, h))}" style="--v:${Math.max(0, Math.min(1, (h - 6) / 17))}"></div>${A.preview != null ? html`<div class="acts"><button class="btn quiet" data-act="nowtime">Back to the real time</button></div>` : ''}
-  <h3>Weather</h3><div class="chips">${Object.entries(SKY).map(([k, n]) => html`<button class="chip ${w?.sky === k ? 'on' : ''}" data-act="sky" data-v="${k}" aria-pressed="${w?.sky === k}">${n}</button>`)}</div><p class="small">${real ? `Current reading: ${SKY[A.weather.sky]}, ${temp(A.weather.temp)}, from ${A.weather.from}.` : 'This is example weather, not a live reading.'}</p><div class="acts">${A.sky && real ? html`<button class="btn quiet" data-act="sky" data-v="real">Use the current reading</button>` : ''}</div><button class="btn wide" data-act="close">Show my picks</button></div>`;
+  <h3>Weather</h3><div class="chips">${Object.entries(SKY).map(([k, n]) => html`<button class="chip ${w?.sky === k ? 'on' : ''}" data-act="sky" data-v="${k}" aria-pressed="${w?.sky === k}">${n}</button>`)}</div><p class="small">${!A.weather ? 'The weather service isn’t answering, so weather is left out for now.' : real ? `Current reading: ${SKY[A.weather.sky]}, ${temp(A.weather.temp)}, from ${A.weather.from}.` : 'This is example weather, not a live reading.'}</p><div class="acts">${A.sky && real && A.weather ? html`<button class="btn quiet" data-act="sky" data-v="real">Use the current reading</button>` : ''}</div><button class="btn wide" data-act="close">Show my picks</button></div>`;
 }
 export function filterSheet() {
   const c = context(), n = recommend(A.places, c, { filters: [...A.filters], cats: A.cats.size ? A.cats : null, varied: false, count: 9999 }).length, groups = [...new Set(FILTERS.map(f => f.group))];
@@ -195,7 +206,7 @@ export function sourceSheet() {
   ${L ? r('Finding you', st('open', 'Live'), html`Hotels through ${link('https://photon.komoot.io', 'Photon')} and towns through ${link('https://open-meteo.com/en/docs/geocoding-api', 'Open-Meteo')}, with ${link('https://www.geonames.org/', 'GeoNames')} data (CC BY 4.0). Your location is only used to look up places, weather and routes.`) : ''}
   ${r('Travel times', L ? st('open', 'Live') : st('guests', 'Estimated'), L ? 'Routed by OSRM when you open a place. Estimated in lists.' : 'Worked out from distance. Traffic isn’t included.')}
   ${r('Photos', st('open', 'Licensed'), 'Creative Commons photos, credited on each one. Places without one show a map instead.')}
-  ${r('Ratings and reviews', config.googlePlacesKey ? st('open', 'Live') : st('guests', 'Not connected'), 'Needs a Google Places key. Nothing is invented to fill the gap.')}
+  ${r('Ratings and reviews', googleKey() ? st('open', 'Live') : st('guests', 'Not connected'), 'Needs a Google Places key. Nothing is invented to fill the gap.')}
   ${r('How busy it is', st('guests', 'Not available'), '“Likely quiet” is judged from the kind of place and whether it’s well known. No service offers live crowd data to apps like this.')}
   ${r('Costs', st('guests', 'Mostly estimated'), 'From the kind of place, unless a source gives a price. Checked prices name their source.')}
   </ul></div>`;

@@ -52,7 +52,7 @@ test('tapping specific things brings back those things', () => {
   const mix = run(['beach', 'coffee', 'sunset'], 10); assert.ok(new Set(mix.map(e => e.p.kind)).size >= 3, mix.map(e => e.p.name).join());
 });
 test('a specific cuisine beats restaurants in general', () => { const c = ctx({ profile: tapped('italian'), now: at(19, 14) }), [a, b] = [db.places.find(p => p.kind === 'restaurant' && likesFor(p, ['italian']).length), db.places.find(p => p.kind === 'restaurant' && !likesFor(p, ['italian']).length)]; assert.ok(evaluate(a, c).f.taste > evaluate(b, c).f.taste + .15); });
-test('untapping undoes only that pick', () => { let p = tapped('pool', 'gardens'); p = { ...p, weights: { ...p.weights, shop: .6 } }; p = { ...p, ...toggleLike(p, 'pool') }; assert.equal(p.weights.pools, 0); assert.equal(p.weights.relax, .8); assert.equal(p.weights.shop, .6); });
+test('untapping undoes only that pick', () => { let p = tapped('pool', 'gardens'); p = { ...p, weights: { ...p.weights, shop: .6 } }; p = { ...p, ...toggleLike(p, 'pool') }; assert.equal(p.weights.pools, undefined); assert.equal(p.weights.relax, .8); assert.equal(p.weights.shop, .6); });
 
 test('getting around: walking, both and driving', () => {
   const run = by => recommend(db.places, ctx({ profile: { ...relaxer, by, walkMins: 25 }, now: at(13, 14) }), { count: 12 });
@@ -60,3 +60,34 @@ test('getting around: walking, both and driving', () => {
   assert.ok(run('drive').every(e => e.travel.mode === 'drive' || e.travel.mins <= 6));
 });
 test('two filters of one kind mean either', () => { const n = f => recommend(db.places, ctx({ profile: relaxer }), { filters: f, count: 9999, varied: false }).length; assert.equal(n(['in', 'out']), n([])); assert.ok(n(['free', 'premium']) > n(['free'])); assert.ok(n(['in', 'food']) < n(['in'])); });
+
+import { buildDeck, highlights } from '../src/core/deck.js'; import { snapBeaches, edgePoints } from '../src/core/shore.js'; import { nearestOf } from '../src/core/engine.js';
+const poolBeach = tapped('pool', 'beach'), full = (o) => { const c = ctx(o); c.nearest = nearestOf(db.places, db.centre, c.profile.stay); return c; };
+test('someone who only tapped pool and beach still gets variety', () => {
+  const d = buildDeck(db.places, full({ profile: poolBeach, now: at(11, 14) })), ten = d.slice(0, 10), wet = ten.filter(e => ['beach', 'pool'].includes(e.p.kind)).length;
+  assert.ok(wet >= 2 && wet <= 6, 'water cards: ' + wet); assert.ok(new Set(ten.map(e => e.p.cat)).size >= 4, ten.map(e => e.p.kind).join()); assert.ok(ten.some(e => e.wild)); assert.ok(d.every(e => e.open.state !== 'closed'));
+  assert.equal(new Set(d.map(e => e.p.id)).size, d.length);
+});
+test('saying no to a kind brings fewer of it', () => { const c = full({ profile: poolBeach, now: at(11, 14) }), n = d => d.slice(0, 8).filter(e => e.p.kind === 'beach').length, a = buildDeck(db.places, c), noes = db.places.filter(p => p.kind === 'beach').slice(0, 4); assert.ok(n(buildDeck(db.places, c, { noes })) < Math.max(1, n(a)) || n(a) === 0); });
+test('Eat gives plenty of restaurants, varied, and the dish filter holds', () => {
+  const c = full({ profile: poolBeach, now: at(19, 14) }); c.weights.food = .8; const d = buildDeck(db.places, c, { cats: new Set(['food']) }); assert.ok(d.length >= 20, 'only ' + d.length); assert.ok(d.every(e => e.p.cat === 'food'));
+  assert.ok(new Set(d.slice(0, 8).map(e => (e.p.cuisine || '').split(' and ')[0])).size >= 4); assert.ok(buildDeck(db.places, c, { cats: new Set(['food']), dish: 'italian' }).every(e => likesFor(e.p, ['italian']).length));
+  assert.ok(d.slice(0, 10).filter(e => highlights(e, c).length).length >= 7);
+});
+test('with ratings, the best rated come first and tiny samples don’t win', () => {
+  const c = full({ profile: poolBeach, now: at(19, 14) }), some = buildDeck(db.places, c, { cats: new Set(['food']) }).slice(0, 6).map(e => e.p); c.boost = { rating: 26, taste: 30 };
+  c.ratings = Object.fromEntries(some.map((p, i) => [p.id, i === 4 ? { value: 4.8, count: 2400 } : i === 5 ? { value: 5, count: 3 } : { value: 3.7, count: 900 }])); assert.equal(buildDeck(some, c, { cats: new Set(['food']) })[0].p.id, some[4].id);
+});
+test('a hotel on the sand has its own beach, and plain beaches further off lose out', () => {
+  const hotel = { id: 'n1', name: 'Test Hotel', lat: 20, lon: -87 }, long = { ...find(/^Kaimana Beach$/), id: 'b1', notable: false, photos: [], t: { swim: 1, relax: .9 }, lat: 20.012, lon: -86.9985 }, sand = edgePoints([[[-86.9988, 19.99], [-86.9985, 20.012]]]);
+  const [b] = snapBeaches([long], hotel, sand, hotel); assert.ok(b.here); assert.ok(estimate(hotel, b) <= 3, 'walk ' + estimate(hotel, b));
+  const alone = snapBeaches([], hotel, sand, hotel); assert.equal(alone.length, 1); assert.match(alone[0].name, /Test Hotel/);
+  const far = { ...long, id: 'b2', lat: 20.011, lon: -87.004 }, c = ctx({ profile: poolBeach }); c.moment.origin = hotel; c.nearest = nearestOf([b, far], hotel, null); const e = evaluate(far, c); assert.ok(e.blocks.includes('closer')); assert.ok(evaluate(b, c).score > e.score + .15);
+  assert.ok(evaluate({ ...far, notable: true, t: { ...far.t, unique: .7 } }, c).score > e.score);
+});
+import { estimateTrip } from '../src/core/geo.js'; const estimate = (a, b) => estimateTrip(a, b).walk;
+
+test('there is always a decent run of cards, day and night, and dislikes stay out', () => {
+  for (const h of [9, 13, 17, 21]) { const d = buildDeck(db.places, full({ profile: poolBeach, now: at(h, 14) })); assert.ok(d.length >= 20, `${h}:00 gave ${d.length}`); }
+  const no = { ...poolBeach, weights: { ...poolBeach.weights, shop: 0 } }; assert.ok(buildDeck(db.places, full({ profile: no, now: at(13, 14) })).slice(0, 15).every(e => e.p.cat !== 'shop'));
+});

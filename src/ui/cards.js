@@ -1,9 +1,10 @@
 // How a place is shown: pictures, facts, cards.
-import { html, ic, nm } from './bits.js';
+import { html, ic, nm, raw } from './bits.js';
 import { A, wx, units } from '../app.js';
 import { S } from '../store.js';
 import { explain, headline, cautions } from '../core/engine.js';
-import { COST_WORDS } from '../core/taxonomy.js';
+import { highlights } from '../core/deck.js';
+import { COST_WORDS, KINDS } from '../core/taxonomy.js';
 import { clock } from '../core/hours.js';
 
 export const temp = c => units() === 'us' ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`;
@@ -27,18 +28,23 @@ export const badge = p => { const a = access(p); return html`<span class="badge 
 export function pic(p, cls = '', big = false) {
   const k = p.photos?.[0], c = k && A.db.photos?.[k];
   if (c) return html`<div class="pic ${cls}"><img src="photos/${k}.jpg" alt="${c.cap}" loading="${big ? 'eager' : 'lazy'}" decoding="async">${big ? html`<span class="by">Photo: ${c.who}, ${c.lic}</span>` : ''}</div>`;
-  return html`<div class="pic plate c-${p.cat} ${cls}" data-live="${p.id}"><canvas data-lat="${p.lat}" data-lon="${p.lon}" data-span="${p.cat === 'nature' && p.kind !== 'park' ? .022 : .0062}"></canvas><span class="spot">${ic(p.cat)}</span></div>`;
+  return html`<div class="pic plate c-${p.cat} ${cls}" ${['food', 'cafe', 'fun'].includes(p.cat) ? '' : raw(`data-live="${p.id}"`)}><canvas data-lat="${p.lat}" data-lon="${p.lon}" data-span="${p.cat === 'nature' && p.kind !== 'park' ? .022 : .0062}"></canvas><span class="spot">${ic(p.cat)}</span></div>`;
 }
 export const heart = p => { const on = S.log[p.id]?.saved; return html`<button class="ib heart ${on ? 'on' : ''}" data-act="save" data-id="${p.id}" aria-pressed="${!!on}" aria-label="${on ? 'Remove from saved' : 'Save'} ${p.name}">${ic('heart')}</button>`; };
 export function facts(e) {
   const o = openText(e.open);
   return html`<ul class="facts"><li>${ic(e.travel.mode === 'walk' ? 'walk' : 'car')}${tripText(e.travel)}</li>${o ? html`<li class="${e.open.state === 'closed' ? 'shut' : ''}">${ic('clock')}${o}</li>` : ''}<li>${ic('ticket')}${costText(e.p)}</li></ul>`;
 }
-export function lead(e, ctx, used) {
-  const p = e.p, c = cautions(e, ctx);
-  return html`<article class="lead"><button class="hit" data-act="open" data-id="${p.id}" aria-label="Open ${p.name}">${pic(p, 'tall', true)}</button>${heart(p)}
-    <div class="body"><p class="why">${nm(headline(e, ctx, A.places, used))}</p><h2><button data-act="open" data-id="${p.id}">${p.name}</button></h2><p>${explain(e, ctx, { temp }).join(' ')}</p>${facts(e)}${c.length ? html`<p class="care">${ic('info')}<span>${c.join(' ')}</span></p>` : ''}
-    <div class="acts"><button class="btn" data-act="open" data-id="${p.id}">See this place</button><button class="btn quiet" data-act="nottoday" data-id="${p.id}">Not today</button></div></div></article>`;
+// One card of the yes/no deck: a picture, the name, and what someone needs to decide.
+export function card(e, ctx, used) {
+  const p = e.p, g = A.gr[p.id], hl = highlights(e, ctx), o = openText(e.open), c = cautions(e, ctx).filter(x => !/hours aren/.test(x)), money = { PRICE_LEVEL_INEXPENSIVE: '$', PRICE_LEVEL_MODERATE: '$$', PRICE_LEVEL_EXPENSIVE: '$$$', PRICE_LEVEL_VERY_EXPENSIVE: '$$$$' }[g?.price];
+  // Travel time and hours are already on the card, so only a reason that adds something is worth a line.
+  const why = explain(e, ctx, { temp }).find(x => !/^It’s (about|open)/.test(x)), eat = p.cat === 'food' || p.cat === 'cafe', say = e.wild ? `Not your usual, but it’s ${e.travel.mode === 'walk' ? 'an easy walk' : 'an easy drive'}${p.notable ? ' and well known' : ''}.` : [eat ? /\s/.test(p.desc || '') && p.desc : nm(headline(e, ctx, A.places, used)) + '.', why].filter(Boolean).join(' ');
+  return html`<article class="card" data-id="${p.id}"><button class="hit" data-act="open" data-id="${p.id}" aria-label="More about ${p.name}">${g?.photo ? html`<div class="pic"><img src="${g.photo.url}" alt="${p.name}" draggable="false"><span class="by">Photo: ${g.photo.who}, Google Maps</span></div>` : pic(p, '', true)}${e.wild ? html`<span class="flag">Something different</span>` : ''}</button>
+    <div class="body"><h2>${nm(p.name)}</h2><p class="kind">${p.cuisine && (p.cat === 'food' || p.cat === 'cafe') ? p.cuisine[0].toUpperCase() + p.cuisine.slice(1) : KINDS[p.kind].label}${g?.rating ? html`<b class="gr">${ic('star')}${g.rating} <span>(${(g.count || 0).toLocaleString()}) Google Maps</span></b>` : ''}</p>
+    <ul class="facts"><li>${ic(e.travel.mode === 'walk' ? 'walk' : 'car')}${tripText(e.travel)}</li>${o ? html`<li>${ic('clock')}${o}</li>` : ''}<li>${ic('ticket')}${money || costText(p)}</li></ul>
+    ${hl.length ? html`<ul class="hl">${hl.map(h => html`<li>${h}</li>`)}</ul>` : ''}<p class="because">${say}${c[0] ? ' ' + c[0] : ''}</p></div>
+    <span class="stamp y" aria-hidden="true">Yes</span><span class="stamp n" aria-hidden="true">No</span></article>`;
 }
 export function row(e, ctx, { why = true, used } = {}) {
   const p = e.p, c = cautions(e, ctx);

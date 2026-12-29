@@ -113,11 +113,12 @@ export function evaluate(p, ctx) {
     crowd: u.crowd ? clamp(1 - Math.abs((u.crowd > 0 ? .85 : .12) - p.busy) * 1.25) : null,
     rating: null, popular: p.notable ? .9 : .35,
   };
-  const r = ratings[p.id] || p.rating; if (r?.value) f.rating = clamp((r.value - 3) / 1.8);
+  const r = ratings[p.id] || p.rating; // A 4.9 from six people is worth less than a 4.6 from two thousand.
+  if (r?.value) f.rating = clamp(((r.count ? (r.value * r.count + 4.1 * 40) / (r.count + 40) : r.value) - 3.4) / 1.3);
   if (p.reserve === 'required' && !mine) f.open *= u.plan >= 1 ? .85 : u.plan > 0 ? .7 : .45;
 
-  let sum = 0, tot = 0; const parts = [];
-  for (const k in WEIGHTS) if (f[k] != null) { sum += f[k] * WEIGHTS[k]; tot += WEIGHTS[k]; parts.push({ k, v: f[k], w: WEIGHTS[k] }); }
+  let sum = 0, tot = 0; const parts = [], W = ctx.boost ? { ...WEIGHTS, ...ctx.boost } : WEIGHTS;
+  for (const k in W) if (f[k] != null) { sum += f[k] * W[k]; tot += W[k]; parts.push({ k, v: f[k], w: W[k] }); }
   let score = sum / tot;
 
   // Hard limits. These multiply, so a perfect taste match cannot hide a closed door.
@@ -132,8 +133,21 @@ export function evaluate(p, ctx) {
   if (tr.far) gate(.35, 'far');
   if (free && tr.mins * 2 + p.mins * .6 > free) gate(clamp(free / (tr.mins * 2 + p.mins * .6), .2, .8), 'long');
   if (p.brand && p.cat !== 'pool') gate(.86, 'chain'); // you have this at home
+  // Why walk 19 minutes to a beach when there's one outside? Only if it's worth seeing.
+  const n = ctx.nearest?.[p.kind], extra = n && n.id !== p.id && !mine && !p.here ? trip.walk - n.walk : 0;
+  if (extra >= 6) gate(p.notable || p.photos?.length || (p.t.unique || 0) >= .5 ? Math.max(.84, 1 - extra * .004) : Math.max(n.own ? .45 : .6, .88 - extra * .015), 'closer');
   if (f.taste < .22) gate(.6, 'taste');
   return { p, score, f, hits, parts, blocks, open, trip, travel: tr };
+}
+
+// The closest one of each everyday kind, so a further one has to earn the trip.
+export function nearestOf(places, origin, stay) {
+  const out = {};
+  for (const p of places) if (['beach', 'pool', 'park', 'cafe', 'sweet'].includes(p.kind)) {
+    const own = p.here || (!!p.hotel && p.hotel === stay); if (p.access === 'guests' && !own) continue;
+    const walk = own ? 1 : estimateTrip(origin, p).walk; if (!out[p.kind] || walk < out[p.kind].walk) out[p.kind] = { id: p.id, walk, own };
+  }
+  return out;
 }
 
 export function likedPlaces(log, byId) {
@@ -163,7 +177,7 @@ export function recommend(places, ctx, { count = 6, skip = new Set(), filters = 
 }
 
 // ---- Learning ----------------------------------------------------------------
-const SIGNAL = { save: .09, visit: .04, star5: .16, star4: .08, star3: 0, star2: -.09, star1: -.15, notme: -.1 };
+const SIGNAL = { save: .09, yes: .04, visit: .04, star5: .16, star4: .08, star3: 0, star2: -.09, star1: -.15, notme: -.1 };
 export function learn(events, byId) {
   const L = {}; let n = 0;
   for (const ev of events) {
@@ -179,7 +193,7 @@ const SKY = { clear: 'It’s clear', partly: 'There are some clouds', cloudy: 'I
 
 export function explain(e, ctx, fmt = {}) {
   const { p, f, travel, open } = e, { moment: m, weights: w, profile: u } = ctx, s = [];
-  const top = Object.keys(p.t).map(i => [i, (w[i] ?? 0) * p.t[i]]).filter(x => x[1] >= .33).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => interest(x[0]).enjoy);
+  const top = Object.keys(p.t).map(i => [i, (w[i] ?? 0) * p.t[i]]).filter(x => x[1] >= .33 && p.t[x[0]] >= .6 && (u.weights?.[x[0]] || 0) >= .3).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => interest(x[0]).enjoy);
   if (e.hits?.length) s.push(`You picked ${list(e.hits.slice(0, 2).map(l => l.say))}.`);
   else if (top.length) s.push(`You enjoy ${list(top)}.`);
   const wx = m.weather, deg = wx?.temp != null && fmt.temp ? ` and ${fmt.temp(wx.temp)}` : '';
@@ -189,8 +203,9 @@ export function explain(e, ctx, fmt = {}) {
   }
   if (KINDS[p.kind].clock === 'view' && m.toSunset > 0 && m.toSunset < 100) s.push(`Sunset is in ${Math.round(m.toSunset)} minutes.`);
   else if (open.state === 'open' && !open.allDay) s.push(`It’s open until ${clock(open.until)}.`);
-  if (p.hotel && p.hotel === u.stay) s.push('It’s where you’re staying.');
-  else s.push(travel.mode === 'walk' ? `It’s about ${travel.mins} minutes on foot.` : `It’s about ${travel.mins} minutes by car.`);
+  if (p.here) s.push('It’s right by your hotel.');
+  else if (p.hotel && p.hotel === u.stay) s.push('It’s where you’re staying.');
+  else s.push(`It’s about ${travel.mins} minute${travel.mins === 1 ? '' : 's'} ${travel.mode === 'walk' ? 'on foot' : 'by car'}.`);
   if (f.history != null && f.history > .93) s.push('You rated somewhere similar highly.');
   return s;
 }
@@ -218,6 +233,7 @@ function lines(e, ctx, places) {
     const big = places.filter(q => q.kind === p.kind && q.notable && metres(p, q) < 3500).sort((a, b) => metres(p, a) - metres(p, b))[0];
     if (big) add(`Likely quieter than ${big.name}`);
   }
+  if (p.here) add('It’s right outside');
   if (p.kind === 'beach') add(h < 10 ? 'Swim before it gets busy' : fine ? `A good ${part} for the water` : 'Sand and sea, without the glare', 'Bring a towel and stay a while', 'Salt water and nothing to do');
   if (p.kind === 'waterfall') add('Follow the water up the valley', 'Into the green');
   if (c === 'hike') { if (h < 10) add('Go now, while it’s cool'); if ((p.t.views || 0) >= .9) add('Earn the view'); add('Stretch your legs', 'Swap the street for a trail', 'Up into the trees', 'A proper walk'); }
