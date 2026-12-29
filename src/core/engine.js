@@ -5,6 +5,7 @@
 //   recommend() ranks everything, then picks a varied set
 //   learn()     turns saves, visits, ratings and dismissals into taste
 import { KINDS, INTEREST_IDS, interest, FILTERS } from './taxonomy.js';
+import { likesFor } from './likes.js';
 import { estimateTrip, metres } from './geo.js';
 import { parseHours, openState, clock } from './hours.js';
 import { sunTimes, sunAltitude } from './sun.js';
@@ -98,8 +99,10 @@ export function evaluate(p, ctx) {
   p._h ??= parseHours(p.hours) || false;
   const open = openState(p._h || null, m.at, m.sunMin);
   const mine = !!p.hotel && p.hotel === u.stay; // your own hotel's pool: no pass, no extra cost
+  // A place that is exactly what someone tapped closes most of the gap to a perfect match.
+  const hits = likesFor(p, u.likes), base = tasteFit(p.t, w);
   const f = {
-    taste: tasteFit(p.t, w),
+    taste: hits.length ? 1 - (1 - base) * .35 : base,
     history: liked.length ? Math.max(...liked.map(l => cosine(l.t, p.t) * (l.kind === p.kind ? 1 : .85))) : null,
     weather: weatherFit(p, m.weather), time: timeFit(p, m), travel: tr.f,
     open: open.state === 'open' ? (open.left < Math.min(50, p.mins * .6) ? .35 : 1) : open.state === 'closed' ? 0 : p.alwaysOpen ? .9 : .5,
@@ -127,7 +130,7 @@ export function evaluate(p, ctx) {
   if (free && tr.mins * 2 + p.mins * .6 > free) gate(clamp(free / (tr.mins * 2 + p.mins * .6), .2, .8), 'long');
   if (p.brand && p.cat !== 'pool') gate(.86, 'chain'); // you have this at home
   if (f.taste < .22) gate(.6, 'taste');
-  return { p, score, f, parts, blocks, open, trip, travel: tr };
+  return { p, score, f, hits, parts, blocks, open, trip, travel: tr };
 }
 
 export function likedPlaces(log, byId) {
@@ -146,7 +149,7 @@ export function recommend(places, ctx, { count = 6, skip = new Set(), filters = 
     let bi = 0, bs = -9;
     for (let i = 0; i < pool.length; i++) {
       const { e, s } = pool[i]; let v = s;
-      for (const q of picked) { if (q.p.kind === e.p.kind) v -= .11; else if (q.p.cat === e.p.cat) v -= .05; if (metres(q.p, e.p) < 120) v -= .03; }
+      for (const q of picked) { if (q.p.kind === e.p.kind) v -= .11; else if (q.p.cat === e.p.cat) v -= .05; if (metres(q.p, e.p) < 120) v -= .03; if (e.hits.length && q.hits[0] === e.hits[0]) v -= .07; }
       if (v > bs) { bs = v; bi = i; }
     }
     picked.push(pool.splice(bi, 1)[0].e);
@@ -172,7 +175,8 @@ const SKY = { clear: 'It’s clear', partly: 'There are some clouds', cloudy: 'I
 export function explain(e, ctx, fmt = {}) {
   const { p, f, travel, open } = e, { moment: m, weights: w, profile: u } = ctx, s = [];
   const top = Object.keys(p.t).map(i => [i, (w[i] ?? 0) * p.t[i]]).filter(x => x[1] >= .33).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => interest(x[0]).enjoy);
-  if (top.length) s.push(`You enjoy ${list(top)}.`);
+  if (e.hits?.length) s.push(`You picked ${list(e.hits.slice(0, 2).map(l => l.say))}.`);
+  else if (top.length) s.push(`You enjoy ${list(top)}.`);
   const wx = m.weather, deg = wx?.temp != null && fmt.temp ? ` and ${fmt.temp(wx.temp)}` : '';
   if (wx?.sky && f.weather >= .8) {
     if (p.env === 'in' && (wx.sky === 'rain' || wx.sky === 'storm')) s.push(`${SKY[wx.sky]}, and this is indoors.`);

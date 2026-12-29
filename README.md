@@ -65,6 +65,7 @@ src/core/                  no network, no DOM, fully testable
   engine.js                scoring, limits, variety, learning, explanations
   taxonomy.js              interests, kinds of place, filters
   normalize.js             OpenStreetMap to the app's Place shape, with quality rules
+  likes.js                 the things people tap in the intro
   hours.js, sun.js, clock.js, geo.js, taste.js
 src/providers/live.js      weather, places, routing, photos, Google
 src/ui/                    screens and cards
@@ -90,6 +91,7 @@ Each place is scored 0 to 1 on up to ten questions, then combined by weight:
 - **Missing data is skipped**, and its weight is shared among the rest. It's never guessed.
 - **Hard limits multiply the score**, so a perfect match can't hide a closed door, a storm, a guest-only pool or a trip that's too long.
 - **Variety**: each extra pick of the same kind loses points, so five beaches don't fill the screen.
+- **Specific picks**: people tap things like "Fresh seafood" (`likes.js`). Each one sets the broad interests behind it and points straight at matching places.
 - **Learning**: saves, visits, ratings and "not my thing" nudge interests by at most 0.45, and never overwrite what you set yourself.
 - **No AI anywhere.** Free text is read by word matching (`taste.js`) and the ranking is ordinary code, so the same inputs always give the same answer.
 

@@ -41,3 +41,15 @@ test('refresh offers different places', () => { const c = ctx({ profile: relaxer
 test('every pick can say why', () => { const c = ctx({ profile: relaxer }); for (const e of recommend(db.places, c)) { assert.match(explain(e, c)[0], /^You enjoy/); } const used = new Set(), L = recommend(db.places, c, { count: 8 }).map(e => headline(e, c, db.places, used)); assert.equal(new Set(L).size, L.length, L.join(' | ')); });
 test('own words: likes, dislikes and practical limits', () => { const r = readTaste('I love finding quiet beaches and looking at the ocean. I hate shopping. We don’t have a car and I’d rather not spend a lot.'); assert.equal(r.weights.swim, 1); assert.equal(r.weights.shop, 0); assert.ok(r.weights.hidden > .5); assert.equal(r.practical.car, false); assert.equal(r.practical.budget, 1); });
 test('your own hotel’s pool needs no pass and is not priced', () => { const p = db.places.find(p => p.dayPass && p.kind === 'pool'); const e = evaluate(p, ctx({ profile: { ...relaxer, stay: p.hotel, budget: 0 } })); assert.equal(e.f.cost, null); assert.equal(e.f.open, .5); });
+
+import { LIKES, toggleLike, likesFor } from '../src/core/likes.js';
+const tapped = (...ids) => ids.reduce((p, id) => ({ ...p, ...toggleLike(p, id) }), { likes: [], weights: {} });
+test('tapping specific things brings back those things', () => {
+  const run = (ids, h = 13) => recommend(db.places, ctx({ profile: tapped(...ids), now: at(h, 14) }), { count: 5 });
+  assert.match(run(['asian'], 19).slice(0, 3).map(e => e.p.name + ' ' + e.p.cuisine).join(), /japan|sushi|ramen|korean|thai|chinese|vietnam|asian|noodle/i);
+  assert.ok(run(['museum', 'old']).slice(0, 3).every(e => e.p.cat === 'culture'));
+  assert.ok(run(['hike'], 8).slice(0, 2).every(e => ['trail', 'waterfall'].includes(e.p.kind)));
+  const mix = run(['beach', 'coffee', 'sunset'], 10); assert.ok(new Set(mix.map(e => e.p.kind)).size >= 3, mix.map(e => e.p.name).join());
+});
+test('a specific cuisine beats restaurants in general', () => { const c = ctx({ profile: tapped('italian'), now: at(19, 14) }), [a, b] = [db.places.find(p => p.kind === 'restaurant' && likesFor(p, ['italian']).length), db.places.find(p => p.kind === 'restaurant' && !likesFor(p, ['italian']).length)]; assert.ok(evaluate(a, c).f.taste > evaluate(b, c).f.taste + .15); });
+test('untapping undoes only that pick', () => { let p = tapped('pool', 'gardens'); p = { ...p, weights: { ...p.weights, shop: .6 } }; p = { ...p, ...toggleLike(p, 'pool') }; assert.equal(p.weights.pools, 0); assert.equal(p.weights.relax, .8); assert.equal(p.weights.shop, .6); });

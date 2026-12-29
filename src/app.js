@@ -5,6 +5,7 @@ import { S } from './store.js';
 import * as live from './providers/live.js';
 import { makeMoment, recommend, evaluate, tasteWeights, learn, likedPlaces } from './core/engine.js';
 import { INTEREST_IDS } from './core/taxonomy.js';
+import { toggleLike } from './core/likes.js';
 import { normalize } from './core/normalize.js';
 import { metres } from './core/geo.js';
 import { readTaste } from './core/taste.js';
@@ -152,14 +153,14 @@ const acts = {
   wipe: (d, el) => { if (!el.dataset.sure) { el.dataset.sure = 1; el.textContent = 'Tap again to erase everything'; return; } store.reset(); A.step = 0; A.draft = null; A.seen.clear(); draw(); scrollTo(0, 0); },
   // onboarding
   start: () => step(1), prevstep: () => step(-1),
-  example: () => { store.save(s => { s.profile = { ...store.blankProfile(), weights: { relax: 1, views: 1, swim: .7, pools: .7, photo: .35, hidden: .7, food: .35 }, words: 'Ocean views, quiet places and an afternoon by the water.', walkMins: 25, crowd: -1, stay: A.live ? null : A.places.find(p => /^Royal Hawaiian Hotel/.test(p.name))?.id || null }; s.onboarded = true; s.example = true; }); A.view = 'discover'; draw(); scrollTo(0, 0); },
-  say: d => { const t = $('#words'); t.value = d.v; t.dispatchEvent(new Event('input', { bubbles: true })); },
-  heard: () => { readWords(); step(1); }, skipwords: () => step(1), steps: () => step(1),
+  example: () => { store.save(s => { s.profile = { ...store.blankProfile(), likes: ['beach', 'pool', 'sunset'], weights: { relax: 1, views: 1, swim: .7, pools: .7, photo: .35, hidden: .7, food: .35 }, words: 'Ocean views, quiet places and an afternoon by the water.', walkMins: 25, crowd: -1, stay: A.live ? null : A.places.find(p => /^Royal Hawaiian Hotel/.test(p.name))?.id || null }; s.onboarded = true; s.example = true; }); A.view = 'discover'; draw(); scrollTo(0, 0); },
+  like: (d, el) => { store.save(s => { Object.assign(s.profile, toggleLike(s.profile, d.v)); }); el.setAttribute('aria-pressed', S.profile.likes.includes(d.v)); const b = $('#next'); if (b) b.textContent = V.nextText(); else S.example && store.save(s => { s.example = false; }); if (!b) V.syncTastes(); },
+  heard: () => { readWords(); step(1); },
   done: () => { const v = document.querySelector('input[name=stay]:checked')?.value; store.save(s => { if (v !== undefined) s.profile.stay = v || null; s.onboarded = true; s.example = false; }); A.view = 'discover'; draw(); scrollTo(0, 0); },
   locate: async (d, el) => { const t = el.innerHTML; el.disabled = true; el.textContent = 'Finding you…'; try { goTo(await position()); } catch (e) { el.disabled = false; el.innerHTML = t; toast(e.code === 1 ? 'Location is turned off for this site. Allow it in your browser settings, or search for your town.' : 'Couldn’t find you just now. Search for your town instead.'); } },
   pick: async d => { const r = A.found[+d.i]; if (!r) return; if (r.kind === 'country') return country(r.cc); goTo({ lat: r.lat, lon: r.lon, tz: r.tz, cc: r.cc, name: r.kind === 'hotel' ? r.detail.split(', ')[0] || r.name : r.name, ...(r.kind === 'hotel' ? { hotel: { id: r.id, name: r.name } } : {}) }); },
 };
-function apply(r) { store.save(s => { s.profile.weights = { ...s.profile.weights, ...r.weights }; Object.assign(s.profile, r.practical); }); }
+function apply(r) { store.save(s => { const w = s.profile.weights; for (const k in r.weights) w[k] = r.weights[k] === 0 ? 0 : Math.max(w[k] || 0, r.weights[k]); Object.assign(s.profile, r.practical); }); }
 export function readWords() { const t = $('#words')?.value.trim() ?? S.profile.words; store.save(s => { s.profile.words = t; }); if (t) apply(readTaste(t)); }
 document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el) return; const f = acts[el.dataset.act]; if (f) { e.preventDefault(); f(el.dataset, el); } });
 document.addEventListener('input', e => {
@@ -167,7 +168,7 @@ document.addEventListener('input', e => {
   if (t.type === 'range') t.style.setProperty('--v', (t.value - t.min) / (t.max - t.min));
   if (d.taste) { const l = +t.value; store.save(s => { s.profile.weights[d.taste] = fromLevel(l); }); t.setAttribute('aria-valuetext', LEVELS[l]); const o = $('#o-' + d.taste); o.textContent = LEVELS[l]; o.className = l ? '' : 'off'; }
   else if (d.prac) { const v = d.prac === 'car' ? t.value === 'true' : +t.value; store.save(s => { s.profile[d.prac] = v; }); const o = $(`#p-${d.prac}-o`); if (o) o.textContent = `${v} ${d.unit}`; }
-  else if (t.id === 'words') { store.save(s => { s.profile.words = t.value; }); }
+  else if (t.id === 'words') { store.save(s => { s.profile.words = t.value; }); const b = $('#next'); if (b) b.textContent = V.nextText(); }
   else if (t.id === 'whereq') lookFor(t.value); else if (t.id === 'country') country(t.value);
   else if (t.name === 'stay' && document.body.dataset.view !== 'onboard') { store.save(s => { s.profile.stay = t.value || null; }); A.seen.clear(); closeSheet(); draw(); }
   else if (t.id === 'free') { store.save(s => { s.free = +t.value; }); draw(); } else if (t.id === 'mood') { A.mood = t.value; A.seen.clear(); draw(); }

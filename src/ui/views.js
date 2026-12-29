@@ -38,11 +38,11 @@ export function discover() {
   }
   onscreen = picks.map(e => e.p.id); const used = new Set();
   const src = w?.source === 'example' ? 'Example weather' : w?.source === 'preview' ? 'Preview' : '';
-  return html`<header class="sky"><div class="wrap"><div class="top"><button class="place" data-act="area">${ic('pin')}<span>${A.db.name}</span></button><button class="now" data-act="moment"><b>${day(m.now, m.tz)}, ${time(m.now, m.tz)}</b><span>${w ? `${SKY[w.sky]}, ${temp(w.temp)}` : 'Weather unavailable'}${src ? html`<em>${src}</em>` : ''}</span></button></div>
+  return html`<header class="sky"><div class="wrap"><div class="top"><button class="place" data-act="area">${ic('pin')}<span>${A.db.name === 'you' ? 'Near you' : A.db.name}</span></button><button class="now" data-act="moment"><b>${day(m.now, m.tz)}, ${time(m.now, m.tz)}</b><span>${w ? `${SKY[w.sky]}, ${temp(w.temp)}` : 'Weather unavailable'}${src ? html`<em>${src}</em>` : ''}</span></button></div>
     <h1>I have ${pick('free', S.free, FREE, 'How long you have')} and I feel like ${pick('mood', A.mood, MOOD, 'What you feel like')}.</h1>${arc(m)}</div></header>
   ${A.live ? '' : html`<p class="sample"><span>Sample places in Honolulu. This preview can’t see where you are.</span></p>`}<div class="wrap" id="picks">${chips()}${picks.length ? html`<div class="now-grid">${lead(picks[0], c, used)}<section class="also"><h2 class="sec">Also right for you now</h2>${picks.slice(1).map(e => row(e, c, { used }))}<button class="btn wide" data-act="again">${ic('again')}Show me something else</button></section></div>` : empty('Nothing fits all of that right now', 'Loosen a filter, give yourself longer, or raise the longest trip you’d make in Profile.', html`<button class="btn" data-act="clear">Clear filters</button><button class="btn quiet" data-act="moment">Change the time</button>`)}</div>
   ${sunset(c)}${hotelBand(c)}
-  <footer class="wrap note"><p>Starting from ${o.name}. Travel times are ${A.live ? 'estimates until you open a place' : 'estimates'}. <button class="tl" data-act="source">Where this comes from</button></p></footer>`;
+  <footer class="wrap note"><p>Starting from ${o.gps ? 'your location' : o.name}. Travel times are ${A.live ? 'estimates until you open a place' : 'estimates'}. <button class="tl" data-act="source">Where this comes from</button></p></footer>`;
 }
 const empty = (h, p, b = '') => html`<div class="empty"><h2>${h}</h2><p>${p}</p><div class="acts">${b}</div></div>`;
 
@@ -83,27 +83,28 @@ const stars = (p, l = {}) => html`<div class="stars" role="group" aria-label="Yo
 // ---- Profile ----
 export function profile() {
   const L = learn(S.events, A.byId), hotels = A.places.filter(p => p.kind === 'hotel'), h = S.profile.stay && A.byId.get(S.profile.stay);
-  return html`<header class="plain"><div class="wrap"><h1>What you enjoy</h1><p>${S.example ? 'This is an example traveller. Change anything to make it yours.' : 'Everything here shapes your picks straight away.'}</p></div></header>
+  return html`<header class="plain"><div class="wrap"><h1>What you enjoy</h1><p>${S.example ? 'This is an example traveller. Change anything to make it yours.' : 'Tap to add or remove. Your picks change straight away.'}</p></div></header>
+  <div class="wrap block"><h2 class="sec">Things you like</h2>${F.likes(S.profile.likes)}</div>
   <div class="wrap block cols"><section><h2 class="sec">In your words</h2>${words()}<div class="acts"><button class="btn" data-act="reread">Update from this</button></div>
     <h2 class="sec">On a normal day out</h2>${F.practical(S.profile)}
     <h2 class="sec">Where you’re staying</h2><p>${h ? h.name : 'Not set'}</p><div class="acts"><button class="btn quiet" data-act="stay">${h ? 'Change' : 'Choose'}</button></div></section>
-  <section><h2 class="sec">How much you enjoy each</h2>${F.interests(S.profile.weights, L.delta)}<p class="small">${L.count ? `We’ve learned from ${L.count} of your saves, visits and ratings.` : 'Save, rate or dismiss places and we’ll adjust these for you.'}</p>${L.count ? html`<div class="acts"><button class="btn quiet" data-act="forget">Forget what you’ve learned</button></div>` : ''}
+  <section><h2 class="sec">Fine-tune it</h2>${F.interests(S.profile.weights, L.delta)}<p class="small">${L.count ? `We’ve learned from ${L.count} of your saves, visits and ratings.` : 'Save, rate or dismiss places and we’ll adjust these for you.'}</p>${L.count ? html`<div class="acts"><button class="btn quiet" data-act="forget">Forget what you’ve learned</button></div>` : ''}
     <h2 class="sec">Units</h2><div class="tabs"><button data-act="units" data-v="metric" aria-pressed="${units() === 'metric'}">Kilometres, °C</button><button data-act="units" data-v="us" aria-pressed="${units() === 'us'}">Miles, °F</button></div>
     <h2 class="sec">Your data</h2><p>Your profile stays on this device${window.claude ? ' and in your private Claude storage' : ''}. <button class="tl" data-act="source">Where place information comes from</button></p><div class="acts"><button class="btn quiet" data-act="wipe">Start over</button></div></section></div>`;
 }
+// Keeps the sliders in step when something is tapped above them.
+export function syncTastes() { for (const t of document.querySelectorAll('[data-taste]')) { const l = F.toLevel(S.profile.weights[t.dataset.taste]), o = document.getElementById('o-' + t.dataset.taste); t.value = l; t.style.setProperty('--v', l / 4); t.setAttribute('aria-valuetext', F.LEVELS[l]); o.textContent = F.LEVELS[l]; o.className = l ? '' : 'off'; } }
 const words = () => html`<textarea id="words" rows="4" maxlength="1500" aria-label="What you enjoy, in your own words" placeholder="For example: ${F.EXAMPLES[0]}">${S.profile.words}</textarea>`;
 
 // ---- Onboarding ----
 export function onboard() {
-  const n = A.step, bar = html`<div class="steps"><button class="ib" data-act="prevstep" aria-label="Back">${ic('left')}</button><div role="progressbar" aria-valuemin="1" aria-valuemax="4" aria-valuenow="${n}" aria-label="Step ${n} of 4">${[1, 2, 3, 4].map(i => html`<i class="${i <= n ? 'on' : ''}"></i>`)}</div></div>`;
+  const n = Math.min(A.step, 2), bar = html`<div class="steps"><button class="ib" data-act="prevstep" aria-label="Back">${ic('left')}</button><div role="progressbar" aria-valuemin="1" aria-valuemax="2" aria-valuenow="${n}" aria-label="Step ${n} of 2">${[1, 2].map(i => html`<i class="${i <= n ? 'on' : ''}"></i>`)}</div></div>`;
   if (n === 0) return html`<div class="hello"><img src="photos/waikikidusk.jpg" alt="Waikīkī Beach in the evening"><div class="in"><p class="brand">${config.appName}</p><h1>What would you actually enjoy doing right now?</h1><p>Not the most-reviewed thing nearby. The right thing for you, today, in this weather, with the time you have.</p><div class="acts"><button class="btn big" data-act="start">Tell us what you like</button><button class="btn quiet big" data-act="example">Try an example traveller</button></div>${A.live ? '' : html`<p class="small">This is a preview. It can’t see where you are, so it shows sample places in Honolulu.</p>`}</div></div>`;
-  const foot = (act, name, skip) => html`<div class="foot"><div class="wrap">${skip ? html`<button class="btn quiet" data-act="${skip}">Skip</button>` : ''}<button class="btn big" data-act="${act}">${name}</button></div></div>`;
-  if (n === 1) return html`<div class="wrap ob">${bar}<h1>What does a good day away look like?</h1><p>Say it however you like. Mention what you’d rather avoid, too.</p>${words()}<ul class="egs">${F.EXAMPLES.map(e => html`<li><button data-act="say" data-v="${e}">${e}</button></li>`)}</ul>${foot('heard', 'Next', 'skipwords')}</div>`;
-  if (n === 2) return html`<div class="wrap ob">${bar}<h1>How much do you enjoy these?</h1><p>${S.profile.words ? 'We’ve filled some in from what you wrote. Slide to correct it.' : 'Slide each one. Leave the rest where they are.'}</p>${F.interests(S.profile.weights, {}, true)}${foot('steps', 'Next')}</div>`;
-  if (n === 3) return html`<div class="wrap ob">${bar}<h1>And on a normal day out?</h1>${F.practical(S.profile)}${foot('steps', 'Next')}</div>`;
-  if (A.live) return html`<div class="wrap ob">${bar}<h1>Where are you?</h1><p>Pick your hotel and we’ll include its pool and what’s next door. Everything we suggest will be close to where you are.</p>${F.placePicker(A.world, A.cc)}</div>`;
-  return html`<div class="wrap ob">${bar}<h1>Pick a sample hotel</h1><p>This preview can’t see your location or search for hotels. These are in Honolulu, just to show how it works.</p>${F.samplePicker(A.places.filter(p => p.kind === 'hotel'), S.profile.stay)}${foot('done', 'Show the sample')}</div>`;
+  const foot = (act, name) => html`<div class="foot"><div class="wrap"><button class="btn big" id="next" data-act="${act}">${name}</button></div></div>`;
+  if (n === 1) return html`<div class="wrap ob">${bar}<h1>Tap what sounds good</h1><p>Three or four is plenty. Skip anything you’d rather not do.</p>${F.likes(S.profile.likes)}<details class="own" ${S.profile.words ? 'open' : ''}><summary>Something else? Say it in your own words</summary>${words()}</details>${foot('heard', nextText())}</div>`;
+  return html`<div class="wrap ob">${bar}<h1>${A.live ? 'Where are you?' : 'Pick a sample hotel'}</h1><p>${A.live ? 'Everything we suggest will be close by. Pick your hotel to include its pool and what’s next door.' : 'This preview can’t see your location or search for hotels. These are in Honolulu, just to show how it works.'}</p>${F.quick(S.profile)}${A.live ? F.placePicker(A.world, A.cc) : html`${F.samplePicker(A.places.filter(p => p.kind === 'hotel'), S.profile.stay)}${foot('done', 'Show the sample')}`}</div>`;
 }
+export const nextText = () => { const k = S.profile.likes.length; return k ? `Next, with ${k} picked` : S.profile.words.trim() ? 'Next' : 'Skip and surprise me'; };
 
 // ---- Map ----
 const MODES = [['you', 'For you'], ['popular', 'Well known'], ['rated', 'Top rated'], ['near', 'Nearby'], ['saved', 'Saved']];

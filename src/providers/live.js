@@ -62,10 +62,10 @@ nwr["natural"="beach"]["name"]${a};nwr["waterway"="waterfall"]["name"]${a};
 nwr["leisure"~"^(park|garden|nature_reserve|marina|beach_resort|water_park)$"]["name"]${a};
 nwr["historic"]["name"]["wikidata"]${a};
 nwr["amenity"~"^(theatre|cinema|marketplace|nightclub|arts_centre|spa)$"]["name"]${a};
-nwr["amenity"~"^(restaurant|cafe|bar|pub|ice_cream)$"]["name"]["opening_hours"]${near};
-nwr["shop"~"^(mall|books|bakery|department_store)$"]["name"]${near};
+nwr["amenity"~"^(restaurant|cafe|bar|pub|ice_cream)$"]["name"][~"^(opening_hours|cuisine)$"~"."]${near};
+nwr["shop"~"^(mall|books|bakery|department_store|gift|second_hand|antiques|art)$"]["name"]${near};
 way["leisure"="swimming_pool"]["access"!="private"]${near};
-relation["route"="hiking"]["name"]${a};);out center tags 1500;`;
+relation["route"="hiking"]["name"]${a};);out center tags 3000;`;
   let err; for (const url of config.places.urls) try {
     const d = await get(url, { method: 'POST', body: new URLSearchParams({ data: q }) }, 40000);
     if (!d.elements?.length && d.remark) throw new Error('the place service timed out');
